@@ -355,6 +355,17 @@ class ListItem(Node):
 
 
 @dataclass(frozen=True)
+class TaskItem(ListItem):
+    """A list entry with a checkbox: ``- [ ]`` / ``- [x]`` in Markdown.
+
+    Parsers produce it only when every item of a bullet list has one, which
+    is the shape a Confluence task list can hold.
+    """
+
+    checked: bool = False
+
+
+@dataclass(frozen=True)
 class HorizontalRule(Node):
     """A thematic break (``---`` / ``<hr/>``)."""
 
@@ -560,6 +571,7 @@ __all__ = [
     "ListType",
     "List",
     "ListItem",
+    "TaskItem",
     "HorizontalRule",
     "CellType",
     "CellAlign",

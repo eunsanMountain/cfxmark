@@ -82,6 +82,7 @@ from cfxmark.ast import (
     Table,
     TableCell,
     TableRow,
+    TaskItem,
     Text,
     Underline,
     is_safe_code_language,
@@ -159,6 +160,7 @@ class _ParseContext:
     #: issue would never mention them, and nothing said why.
     losses: list[str] = field(default_factory=list)
     attachments: list[str] = field(default_factory=list)
+    readable: bool = False
     #: Last forward scan per (text, what it looked for): (scanned from, found at).
     scans: dict[tuple[str, str], tuple[int, int]] = field(default_factory=dict, repr=False)
     #: Closing ``]`` of each ``[`` per text, see :func:`_bracket_closers`.
@@ -412,7 +414,9 @@ def _try_parse_link(text: str, start: int, ctx: _ParseContext) -> tuple[InlineNo
             next_i,
         )
 
-    # User mention — drop with warning
+    # User mention -- kept as ``@name`` for reading, else dropped as a loss
+    if inner.startswith("~") and ctx.readable:
+        return Text(content="@" + inner[1:]), next_i
     if inner.startswith("~"):
         # A loss, not a warning: the text is removed outright.
         ctx.losses.append(f"user mention [{inner}] dropped")
@@ -995,15 +999,18 @@ def _consume_list(lines: list[str], start: int, ctx: _ParseContext) -> tuple[Lis
     n = len(lines)
     while i < n:
         line = lines[i]
-        m = _LIST_MARKER_RE.match(line)
+        # ``----`` is a horizontal rule, not a list item four levels down.
+        m = None if _line_is_hr(line) else _LIST_MARKER_RE.match(line)
         if m is None:
+            if raw_items and _line_is_hr(line):
+                break
             if not line.strip():
                 # Blank line — look ahead. If the next non-blank is
                 # still a list item, continue; otherwise terminate.
                 j = i + 1
                 while j < n and not lines[j].strip():
                     j += 1
-                next_match = _LIST_MARKER_RE.match(lines[j]) if j < n else None
+                next_match = _LIST_MARKER_RE.match(lines[j]) if j < n and not _line_is_hr(lines[j]) else None
                 if next_match is not None:
                     next_marker = _normalize_list_marker(next_match.group(1))
                     if top_marker_type is not None and next_marker[0] != top_marker_type:
@@ -1065,7 +1072,10 @@ def _build_nested_list(
     level = len(prefix) + 1
     first_char = first_marker[level - 1]
     list_type = ListType.BULLET if first_char == "*" else ListType.ORDERED
-    list_items: list[ListItem] = []
+    # Each entry is (the item at this level, the deeper items under it). The
+    # item is ``None`` for deeper items with no item of their own above them
+    # (``** x`` first): an empty item holds them, so they keep their depth.
+    groups: list[tuple[_RawListItem | None, list[_RawListItem]]] = []
     i = 0
     n = len(items)
     while i < n:
@@ -1079,28 +1089,66 @@ def _build_nested_list(
             # were building a ``*`` list and hit a ``#``). Stop here
             # and let the caller start a new list.
             break
+        head: _RawListItem | None = None
+        if len(current.marker) == level:
+            head = current
+            i += 1
         # Collect all items that belong under this item (same level
         # marker means sibling; longer marker means nested child).
-        j = i + 1
+        j = i
         while j < n and len(items[j].marker) > level:
             j += 1
-        children_blocks: list[BlockNode] = []
-        # Build the inline content for this item.
-        text_parts = [current.content]
-        text_parts.extend(current.continuation)
-        inline_text = "\n".join(text_parts)
-        inline_nodes = _parse_inline(inline_text, ctx)
-        if inline_nodes:
-            children_blocks.append(Paragraph(children=tuple(inline_nodes)))
-        # Recurse for nested items.
-        nested_raw = items[i + 1 : j]
-        if nested_raw:
-            nested_list = _build_nested_list(nested_raw, ctx, prefix=prefix + first_char)
-            children_blocks.append(nested_list)
-        list_items.append(ListItem(children=tuple(children_blocks)))
+        groups.append((head, items[i:j]))
         i = j
 
+    task_marks = [_task_mark(head.content) if head is not None else None for head, _nested in groups]
+    is_task_list = list_type == ListType.BULLET and all(mark is not None for mark in task_marks)
+    list_items: list[ListItem] = []
+    for (head, nested_raw), mark in zip(groups, task_marks, strict=True):
+        children_blocks: list[BlockNode] = []
+        if head is not None:
+            # Build the inline content for this item.
+            content = head.content[len(mark) :].lstrip(" ") if is_task_list and mark is not None else head.content
+            inline_text = "\n".join([content, *head.continuation])
+            inline_nodes = _parse_inline(inline_text, ctx)
+            if inline_nodes:
+                children_blocks.append(Paragraph(children=tuple(inline_nodes)))
+        # Recurse for nested items: one list per run of one marker type.
+        children_blocks.extend(
+            _build_nested_list(run, ctx, prefix=prefix + first_char) for run in _marker_runs(nested_raw, level)
+        )
+        if is_task_list and mark is not None:
+            list_items.append(TaskItem(children=tuple(children_blocks), checked=mark[1] != " "))
+        else:
+            list_items.append(ListItem(children=tuple(children_blocks)))
+
     return List(list_type=list_type, items=tuple(list_items))
+
+
+def _marker_runs(items: list[_RawListItem], level: int) -> list[list[_RawListItem]]:
+    """Split deeper items where their marker type one level down changes.
+
+    ``** b`` then ``*# c`` under ``* a`` are two lists, a bullet and an
+    ordered one; building only the first dropped the second.
+    """
+
+    runs: list[list[_RawListItem]] = []
+    for item in items:
+        if runs and runs[-1][0].marker[level] == item.marker[level]:
+            runs[-1].append(item)
+        else:
+            runs.append([item])
+    return runs
+
+
+_TASK_MARK_RE = re.compile(r"\[([ xX])\](?: |$)")
+
+
+def _task_mark(content: str) -> str | None:
+    """The ``[ ]`` / ``[x]`` a list item opens with, or ``None``."""
+
+    match = _TASK_MARK_RE.match(content)
+    return None if match is None else match.group(0)
 
 
 def _split_table_row(line: str) -> tuple[list[str], bool]:
@@ -1326,11 +1374,16 @@ def _parse_blocks(source: str, ctx: _ParseContext) -> list[BlockNode]:
 
 def parse_jira_wiki(
     source: str,
+    *,
+    readable: bool = False,
 ) -> tuple[Document, list[str], list[str], tuple[str, ...]]:
     """Parse a Jira wiki markup string into a cfxmark AST.
 
     :param source: Jira wiki markup text. Empty / ``None`` inputs
         produce an empty :class:`Document` without raising.
+    :param readable: Keep a user mention ``[~name]`` as the text
+        ``@name`` instead of dropping it as a loss. For Markdown meant
+        only for reading.
     :returns: ``(document, warnings, losses, attachments)``. ``attachments``
         is a tuple of filenames referenced via ``[^file]`` or
         ``!file!`` syntax, in document order and deduplicated, so
@@ -1339,7 +1392,7 @@ def parse_jira_wiki(
 
     if not source:
         return Document(children=()), [], [], ()
-    ctx = _ParseContext()
+    ctx = _ParseContext(readable=readable)
     try:
         blocks = _parse_blocks(source, ctx)
     except Exception as exc:  # pragma: no cover — defensive

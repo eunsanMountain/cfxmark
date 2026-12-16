@@ -38,6 +38,7 @@ from cfxmark.ast import (
     Superscript,
     Table,
     TableRow,
+    TaskItem,
     Text,
     Underline,
     UnsupportedMarker,
@@ -357,7 +358,13 @@ def _render_list(node: List, ctx: JiraWikiContext, marker_prefix: str = "") -> s
                     rendered_nested.append("\n" + _render_block(child, ctx))
                 else:
                     rendered_nested.append(_render_block(child, ctx))
-        lines.append(marker + " " + rendered_inline)
+        if isinstance(item, TaskItem):
+            checkbox = "[x]" if item.checked else "[ ]"
+            rendered_inline = f"{checkbox} {rendered_inline}" if rendered_inline else checkbox
+        # An item that holds only nested lists is how a deeper marker with no
+        # parent item (``** x``) reads; writing it adds no line of its own.
+        if rendered_inline or isinstance(item, TaskItem) or not all(isinstance(child, List) for child in item.children):
+            lines.append(marker + " " + rendered_inline)
         lines.extend(r for r in rendered_nested if r)
     return "\n".join(lines)
 

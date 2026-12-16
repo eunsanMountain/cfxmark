@@ -2927,7 +2927,7 @@ def from_jira_wiki(
             document=Document(children=()),
         )
     _validate_public_text_input(source)
-    document, parse_warnings, parse_losses, attachments = parse_jira_wiki(source)
+    document, parse_warnings, parse_losses, attachments = parse_jira_wiki(source, readable=opts.profile == "readable")
     markdown = render_md(document, options=opts.md_options())
     return ConversionResult(
         markdown=markdown,

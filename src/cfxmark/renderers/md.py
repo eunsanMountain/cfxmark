@@ -23,7 +23,10 @@ from __future__ import annotations
 import re
 import unicodedata
 from dataclasses import dataclass, fields, replace
-from typing import Literal
+from typing import Literal, cast
+from xml.sax.saxutils import escape as xml_escape
+
+import lxml.etree as ET
 
 from cfxmark.ast import (
     BLANK_PARAGRAPH_MARKER,
@@ -62,6 +65,7 @@ from cfxmark.ast import (
     Table,
     TableCell,
     TableRow,
+    TaskItem,
     Text,
     Underline,
     UnsupportedMarker,
@@ -69,7 +73,7 @@ from cfxmark.ast import (
     mixed_list_marker,
 )
 from cfxmark.colors import coarse_color
-from cfxmark.exceptions import ConversionError
+from cfxmark.exceptions import CfxmarkError, ConversionError, ParseError
 from cfxmark.image_metadata import render_link_destination, serialize_image_metadata
 from cfxmark.opaque import (
     HEADER_NOTICE,
@@ -82,9 +86,11 @@ from cfxmark.opaque import (
     serialize_opaque,
     serialize_payloads,
 )
+from cfxmark.parsers.cfx import _parse_fragment_to_element, parse_cfx_with_diagnostics
 from cfxmark.presentation import is_safe_color
 from cfxmark.protected import protected_projection
 from cfxmark.table_grid import TableGridError, bounded_table_grid_layout
+from cfxmark.xml_ns import ac_attr, ac_tag, ri_attr, ri_tag
 
 # ---------------------------------------------------------------------------
 # Rendering options
@@ -440,7 +446,7 @@ def _render_inline_node(
         return _render_unsupported_marker(node)
     if isinstance(node, InlineOpaque):
         if opts.profile == "readable":
-            return f"[{_escape_text(node.label)}]"
+            return _readable_inline_opaque(node.raw_xml) or f"[{_escape_text(node.label)}]"
         if opts.profile == "editable" and (
             is_round_trippable_inline_atomic(node.raw_xml)
             or is_round_trippable_table_wrapper(node.raw_xml, node.source_path)
@@ -676,7 +682,7 @@ def _render_block(block: BlockNode, opts: MarkdownRenderOptions) -> str:
         return _render_directive(block, opts)
     if isinstance(block, OpaqueBlock):
         if opts.profile == "readable":
-            return "> [Unsupported Confluence content]"
+            return _readable_opaque_block(block.raw_xml, opts) or "> [Unsupported Confluence content]"
         if opts.profile == "editable" and is_round_trippable_table_wrapper(block.raw_xml, block.source_path):
             return serialize_opaque(block.raw_xml, block.opaque_id)
         if opts.profile == "editable" and opts.protected_projections:
@@ -767,6 +773,9 @@ def _render_list(
             marker = f"{node.start + i}. "
         body_indent = indent + " " * len(marker)
         body = _render_list_item_body(item, opts, body_indent)
+        if isinstance(item, TaskItem):
+            checkbox = "[x]" if item.checked else "[ ]"
+            body = f"{checkbox} {body}" if body else checkbox
         body_lines = body.split("\n")
         if not body_lines:
             lines.append(f"{indent}{marker}")
@@ -903,6 +912,119 @@ def _render_table(table: Table, opts: MarkdownRenderOptions) -> str:
     for r in body_grid:
         lines.append(render_grid_row(r))
     return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# Readable forms of storage that has no Markdown form
+# ---------------------------------------------------------------------------
+
+_BLOCK_TAGS = frozenset(
+    {"p", "ul", "ol", "table", "blockquote", "pre", "div", "hr", "h1", "h2", "h3", "h4", "h5", "h6"}
+)
+
+
+def _storage_element(raw_xml: str) -> ET._Element | None:
+    """The single element ``raw_xml`` holds, or ``None``."""
+
+    try:
+        root = _parse_fragment_to_element(raw_xml)
+    except ParseError:
+        return None
+    elements = [child for child in root if isinstance(child.tag, str)]
+    return elements[0] if len(elements) == 1 else None
+
+
+def _storage_markup(element: ET._Element, *, with_tail: bool = True) -> str:
+    return cast(str, ET.tostring(element, encoding="unicode", with_tail=with_tail))
+
+
+def _storage_children(element: ET._Element) -> tuple[BlockNode, ...]:
+    """Parse what ``element`` holds; each run of inline content is one paragraph."""
+
+    blocks: list[BlockNode] = []
+    inline: list[str] = [xml_escape(element.text or "")]
+
+    def end_paragraph() -> None:
+        markup = "".join(inline)
+        inline.clear()
+        if markup.strip():
+            blocks.extend(_parsed_storage(f"<p>{markup}</p>"))
+
+    for child in element:
+        if child.tag == ac_tag("task-list"):
+            end_paragraph()
+            blocks.append(_readable_task_list(child))
+        elif isinstance(child.tag, str) and child.tag in _BLOCK_TAGS:
+            end_paragraph()
+            blocks.extend(_parsed_storage(_storage_markup(child, with_tail=False)))
+        else:
+            inline.append(_storage_markup(child, with_tail=False))
+            continue
+        inline.append(xml_escape(child.tail or ""))
+    end_paragraph()
+    return tuple(blocks)
+
+
+def _parsed_storage(markup: str) -> tuple[BlockNode, ...]:
+    try:
+        document, _warnings, _losses = parse_cfx_with_diagnostics(markup)
+    except CfxmarkError:
+        return ()
+    return document.children
+
+
+def _readable_task_list(element: ET._Element) -> List:
+    return List(
+        list_type=ListType.BULLET,
+        items=tuple(
+            TaskItem(
+                children=_storage_children(body) if (body := task.find(ac_tag("task-body"))) is not None else (),
+                checked=(task.findtext(ac_tag("task-status")) or "").strip() == "complete",
+            )
+            for task in element
+            if task.tag == ac_tag("task")
+        ),
+    )
+
+
+def _ac_parameter(element: ET._Element, name: str) -> str:
+    for child in element:
+        if child.tag == ac_tag("parameter") and child.get(ac_attr("name")) == name:
+            return "".join(map(str, child.itertext())).strip()
+    return ""
+
+
+def _readable_opaque_block(raw_xml: str, opts: MarkdownRenderOptions) -> str | None:
+    """A task list as ``- [ ]`` items, a panel as a quote led by its bold title."""
+
+    element = _storage_element(raw_xml)
+    if element is None:
+        return None
+    if element.tag == ac_tag("task-list"):
+        task_list = _readable_task_list(element)
+        return _render_list(task_list, opts, indent="") if task_list.items else None
+    if element.tag == ac_tag("structured-macro") and element.get(ac_attr("name")) == "panel":
+        body = element.find(ac_tag("rich-text-body"))
+        blocks = _storage_children(body) if body is not None else ()
+        if title := _ac_parameter(element, "title"):
+            blocks = (Paragraph(children=(Strong(children=(Text(content=title),)),)), *blocks)
+        return _render_block(BlockQuote(children=blocks), opts) if blocks else None
+    return None
+
+
+def _readable_inline_opaque(raw_xml: str) -> str | None:
+    """A status as ``[title]``, a user link that names a username as ``@username``."""
+
+    element = _storage_element(raw_xml)
+    if element is None:
+        return None
+    if element.tag == ac_tag("structured-macro") and element.get(ac_attr("name")) == "status":
+        return f"[{_escape_text(_ac_parameter(element, 'title') or 'status')}]"
+    if element.tag == ac_tag("link"):
+        user = element.find(ri_tag("user"))
+        if user is not None and (username := user.get(ri_attr("username"))):
+            return f"@{_escape_text(username)}"
+    return None
 
 
 def _opaque_macro_name(raw_xml: str) -> str | None:

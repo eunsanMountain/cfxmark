@@ -107,6 +107,27 @@ earlier that contains one of them needs a fresh pull before its next publish.
   parser cfxmark uses takes time that grows with the square of such a run.
   Prose with ordinary links and emphasis, and text that a pull escaped, are
   not affected.
+- An empty Markdown table cell written `||` stays an empty cell in
+  `to_cfx`, `to_cfx_artifact` and `to_jira_wiki`; it used to be dropped,
+  which moved the cells after it one column left.
+- A Markdown bullet list whose every item opens with `[ ]` or `[x]` is
+  written to storage as an `ac:task-list` (without task ids, which
+  Confluence assigns) and to Jira wiki as `* [ ] …`. The AST gains
+  `cfxmark.ast.TaskItem`, a `ListItem` with `checked`. Task lists in pulled
+  storage keep their current legacy and editable Markdown.
+- The readable profile shows a task list as `- [ ]` / `- [x]` items, a
+  `panel` macro as a quote led by its bold title, a `status` macro as
+  `[title]`, and a user link that names a username as `@username`.
+- `from_jira_wiki`: a bullet list whose every item opens with `[ ]` or `[x]`
+  reads as Markdown task items. With the readable profile `[~name]` reads as
+  `@name` and is no longer reported as a loss (other profiles are
+  unchanged); `parse_jira_wiki()` gains the keyword-only `readable`. A list
+  marker deeper than the list before it (`** x` first) keeps its depth under
+  an empty item (`- - x`); a nested list of another type after a nested list
+  (`*#` after `**`) is no longer dropped; and `----` after a list reads as a
+  horizontal rule instead of an empty item four levels down.
+- `to_jira_wiki`: a list item that holds only nested lists writes no line of
+  its own (`** x` instead of `* ` followed by `** x`).
 
 ### Security
 

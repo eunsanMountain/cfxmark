@@ -44,6 +44,7 @@ from cfxmark.ast import (
     Superscript,
     Table,
     TableCell,
+    TaskItem,
     Text,
     Underline,
     UnsupportedMarker,
@@ -440,7 +441,23 @@ def _render_code_block(block: CodeBlock, ctx: RenderContext) -> ET._Element:
     return macro
 
 
+def _render_task_list(block: List, ctx: RenderContext) -> ET._Element:
+    """``<ac:task-list>``; Confluence assigns each task its id when it saves."""
+
+    el = ctx.claim_element(ET.Element(ac_tag("task-list"), nsmap=NSMAP), block)
+    for item in block.items:
+        task = ctx.claim_element(ET.SubElement(el, ac_tag("task")), item)
+        status = ctx.claim_element(ET.SubElement(task, ac_tag("task-status")), item)
+        status.text = "complete" if isinstance(item, TaskItem) and item.checked else "incomplete"
+        ctx.claim_leaf(status, "text", item)
+        body = ctx.claim_element(ET.SubElement(task, ac_tag("task-body")), item)
+        _render_list_item_body(item, body, ctx)
+    return el
+
+
 def _render_list(block: List, ctx: RenderContext) -> ET._Element:
+    if block.list_type == ListType.BULLET and block.items and all(isinstance(item, TaskItem) for item in block.items):
+        return _render_task_list(block, ctx)
     tag = "ul" if block.list_type == ListType.BULLET else "ol"
     el = ctx.claim_element(ET.Element(tag), block)
     if block.list_type == ListType.ORDERED and block.start != 1:

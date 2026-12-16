@@ -66,6 +66,7 @@ from cfxmark.ast import (
     Table,
     TableCell,
     TableRow,
+    TaskItem,
     Text,
     Underline,
     UnsupportedMarker,
@@ -353,6 +354,31 @@ def _has_ambiguous_table_code_pipe(source: str) -> bool:
     """Detect raw code-span pipes only inside syntactic GFM tables."""
 
     lines = source.splitlines()
+    return any(_line_has_ambiguous_code_pipe(lines[index]) for index in _gfm_table_rows(lines))
+
+
+_EMPTY_TABLE_CELL_RE = re.compile(r"(?<!\\)\|(?=\|)")
+
+
+def _keep_empty_table_cells(source: str) -> str:
+    """Write an empty cell ``||`` in a GFM table row as ``| |``.
+
+    mistletoe drops every cell with nothing between its pipes, which moves
+    the cells after it one column left. A cell holding a space stays, empty.
+    Pipes are matched the way mistletoe splits a row.
+    """
+
+    if "||" not in source:
+        return source
+    lines = source.splitlines(keepends=True)
+    for index in _gfm_table_rows(source.splitlines()):
+        lines[index] = _EMPTY_TABLE_CELL_RE.sub("| ", lines[index])
+    return "".join(lines)
+
+
+def _gfm_table_rows(lines: list[str]) -> set[int]:
+    """Indexes of the header and body rows (not the delimiter rows) of GFM tables outside fences."""
+
     outside_fences = _lines_outside_fences(lines)
     table_rows: set[int] = set()
     # Body lines already added: a table that starts inside them shares the rest.
@@ -368,8 +394,7 @@ def _has_ambiguous_table_code_pipe(source: str) -> bool:
             table_rows.add(body_index)
             body_index += 1
         body_scanned_to = body_index
-
-    return any(_line_has_ambiguous_code_pipe(lines[index]) for index in table_rows)
+    return table_rows
 
 
 _PARAM_UNESCAPES = {'"': '"', "\\": "\\", "n": "\n", "r": "\r"}
@@ -822,11 +847,18 @@ class _MdConverter:
                 start = val
                 is_ordered = True
                 break
-        for item in tok.children or []:
-            if not isinstance(item, block_token.ListItem):
-                continue
-            blocks = self._convert_blocks(item.children or [])
-            items.append(ListItem(children=tuple(blocks)))
+        list_items = [item for item in tok.children or [] if isinstance(item, block_token.ListItem)]
+        marks = [_task_mark(item) for item in list_items]
+        converted = [self._convert_blocks(item.children or []) for item in list_items]
+        # A task list only when every item of a bullet list is a task item.
+        tasks = [
+            _task_item(blocks, mark) if mark is not None and not is_ordered else None
+            for blocks, mark in zip(converted, marks, strict=True)
+        ]
+        if tasks and all(task is not None for task in tasks):
+            items.extend(task for task in tasks if task is not None)
+        else:
+            items.extend(ListItem(children=tuple(blocks)) for blocks in converted)
         list_type = ListType.ORDERED if is_ordered else ListType.BULLET
         # CommonMark's own answer, not a guess: blank lines between items, or an
         # item holding two blocks, make a list loose. A marker from a pull
@@ -1194,6 +1226,46 @@ class _MdConverter:
         # Unknown span: drop with warning.
         self.warnings.append(f"unsupported span token {type(tok).__name__!s} dropped")
         return []
+
+
+_TASK_MARK_RE = re.compile(r"\[([ xX])\](?: |$)")
+
+
+def _task_mark(item: block_token.ListItem) -> str | None:
+    """The ``[ ]`` / ``[x]`` a GFM task item opens with, or ``None``.
+
+    Read from mistletoe's tokens, where an escaped ``\\[`` is its own token,
+    so a pulled ``\\[ \\]`` stays text.
+    """
+
+    children = item.children or []
+    if not children or not isinstance(children[0], block_token.Paragraph):
+        return None
+    spans = children[0].children or []
+    if not spans or not isinstance(spans[0], span_token.RawText):
+        return None
+    match = _TASK_MARK_RE.match(spans[0].content)
+    if match is None:
+        return None
+    # The checkbox is followed by a space, or is all the item holds.
+    if not match.group(0).endswith(" ") and len(spans) > 1:
+        return None
+    return match.group(0)
+
+
+def _task_item(blocks: list[BlockNode], mark: str) -> TaskItem | None:
+    """``blocks`` as a task item with ``mark`` taken off its first text."""
+
+    first = blocks[0] if blocks else None
+    if not isinstance(first, Paragraph) or not first.children or not isinstance(first.children[0], Text):
+        return None
+    text = first.children[0].content
+    if not text.startswith(mark.rstrip(" ")):
+        return None
+    rest = text[len(mark.rstrip(" ")) :].lstrip(" ")
+    inline = ((Text(content=rest),) if rest else ()) + first.children[1:]
+    body = ((replace(first, children=inline),) if inline else ()) + tuple(blocks[1:])
+    return TaskItem(children=body, checked=mark[1] != " ")
 
 
 def _list_shape_marker(tok: block_token.BlockToken, lines: list[str]) -> bool | None:
@@ -1640,6 +1712,7 @@ def parse_md(
 
     if _has_ambiguous_table_code_pipe(source):
         raise ParseError("unescaped pipe inside a GFM table code span is ambiguous; write \\| instead")
+    source = _keep_empty_table_cells(source)
 
     pre = _preprocess(
         source,
