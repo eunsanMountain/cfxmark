@@ -113,12 +113,11 @@ def make_diagnostic(
     )
 
 
-_EXACT_MESSAGE_CODES: dict[str, tuple[str, DiagnosticCategory, DiagnosticSeverity]] = {
-    "XML comments and processing instructions are not represented in Markdown": (
-        "xml-comment-dropped",
-        "content_loss",
-        "blocking",
-    ),
+# Every diagnostic a converter reports through a message is typed at the
+# producer: the producer names one of these kinds and the kind alone decides
+# code, category and severity. Message wording never does.
+_PRODUCER_KINDS: dict[str, tuple[str, DiagnosticCategory, DiagnosticSeverity]] = {
+    "xml-comment-dropped": ("xml-comment-dropped", "content_loss", "blocking"),
     # The push-side sibling of xml-comment-dropped: a user-authored HTML comment
     # dropped when Markdown is converted to Confluence. Mirrors xml-comment-dropped
     # exactly — same content_loss category, same blocking severity, same "removed"
@@ -128,78 +127,48 @@ _EXACT_MESSAGE_CODES: dict[str, tuple[str, DiagnosticCategory, DiagnosticSeverit
     # a source loss only when it is content_loss + blocking, and consent is driven
     # by the "removed" effect, so the loss flips push_safe to False and is then
     # resolved through informed consent — the same path as every other source loss.
-    "HTML comment dropped": (
-        "html-comment-dropped",
-        "content_loss",
-        "blocking",
-    ),
-    "Confluence layout structure is flattened in Markdown": ("layout-flattened", "structural_loss", "blocking"),
-    "body-only tables require a synthetic Markdown header row": (
-        "body-only-table-header-synthesized",
-        "structural_loss",
-        "blocking",
-    ),
-    "table column contains mixed cell alignments that Markdown cannot preserve": (
-        "table-column-alignment-mixed",
-        "structural_loss",
-        "blocking",
-    ),
-    "table cell span exceeds the safe editable limit": (
-        "table-cell-span-limit-exceeded",
-        "structural_loss",
-        "blocking",
-    ),
-    "table cell spans overlap in the logical grid": (
-        "table-cell-span-overlap",
-        "structural_loss",
-        "blocking",
-    ),
-    "Confluence emoticon macros are rendered as Unicode text": (
-        "emoticon-to-unicode",
-        "readable_simplification",
-        "decision_required",
-    ),
-    "table cell background is not represented by the string-only editable API": (
-        "table-cell-background-untracked",
-        "presentation_loss",
-        "blocking",
-    ),
-    "table cell background has no verified Confluence renderer": (
-        "table-cell-background-unrenderable",
-        "presentation_loss",
-        "blocking",
-    ),
-    "table cell background value is invalid": ("table-cell-background-invalid", "presentation_loss", "blocking"),
-    "table cell background sources conflict": ("table-cell-background-conflict", "presentation_loss", "blocking"),
-    "semantic mapping is ambiguous": ("semantic-mapping-ambiguous", "structural_loss", "blocking"),
+    "html-comment-dropped": ("html-comment-dropped", "content_loss", "blocking"),
+    "layout-flattened": ("layout-flattened", "structural_loss", "blocking"),
+    "body-only-table-header-synthesized": ("body-only-table-header-synthesized", "structural_loss", "blocking"),
+    "table-column-alignment-mixed": ("table-column-alignment-mixed", "structural_loss", "blocking"),
+    "table-cell-span-limit-exceeded": ("table-cell-span-limit-exceeded", "structural_loss", "blocking"),
+    "table-cell-span-overlap": ("table-cell-span-overlap", "structural_loss", "blocking"),
+    "emoticon-to-unicode": ("emoticon-to-unicode", "readable_simplification", "decision_required"),
+    "table-cell-background-untracked": ("table-cell-background-untracked", "presentation_loss", "blocking"),
+    "table-cell-background-invalid": ("table-cell-background-invalid", "presentation_loss", "blocking"),
+    "table-cell-background-conflict": ("table-cell-background-conflict", "presentation_loss", "blocking"),
+    "html-tag-stripped": ("html-tag-stripped", "content_loss", "blocking"),
+    "html-span-attributes-stripped": ("html-tag-stripped", "structural_loss", "blocking"),
     # A well-formed opaque block or payload whose XML the caller did not vouch
     # for. It is kept as Markdown text; publishing it needs a decision.
-    "opaque Confluence storage in Markdown is not trusted and was not converted": (
-        "opaque-content-untrusted",
-        "manual_replacement",
-        "blocking",
-    ),
-    "link or image URL scheme is not http, https or mailto and was removed": (
-        "url-scheme-disallowed",
-        "content_loss",
-        "blocking",
-    ),
-    "image path is absolute or leaves its folder and was removed": (
-        "attachment-path-unsafe",
-        "content_loss",
-        "blocking",
-    ),
-    "attachment filename is absolute or leaves its folder and was not listed": (
-        "attachment-path-unsafe",
-        "content_loss",
-        "blocking",
-    ),
-    "unsupported Confluence content has no editable Markdown representation": (
-        "unsupported-confluence-content",
-        "manual_replacement",
-        "unsupported",
-    ),
+    "opaque-content-untrusted": ("opaque-content-untrusted", "manual_replacement", "blocking"),
+    "url-scheme-disallowed": ("url-scheme-disallowed", "content_loss", "blocking"),
+    "attachment-path-unsafe": ("attachment-path-unsafe", "content_loss", "blocking"),
+    "unsupported-confluence-content": ("unsupported-confluence-content", "manual_replacement", "unsupported"),
 }
+
+
+class DiagnosticMessage(str):
+    """A producer message that carries the diagnostic kind it reports.
+
+    It is an ordinary string for every reader of ``warnings`` and ``losses``;
+    :func:`diagnostics_from_messages` reads :attr:`kind` instead of the text.
+    """
+
+    kind: str
+
+    def __new__(cls, kind: str, text: str) -> DiagnosticMessage:
+        if kind not in _PRODUCER_KINDS:
+            raise KeyError(f"unknown diagnostic kind {kind!r}")
+        message = super().__new__(cls, text)
+        message.kind = kind
+        return message
+
+
+def diagnostic_message(kind: str, text: str) -> DiagnosticMessage:
+    """Return ``text`` typed with a registered diagnostic ``kind``."""
+
+    return DiagnosticMessage(kind, text)
 
 
 def diagnostics_from_messages(
@@ -209,7 +178,11 @@ def diagnostics_from_messages(
     source: str,
     loss_locations: tuple[DiagnosticLocation, ...] | list[DiagnosticLocation] = (),
 ) -> tuple[ConversionDiagnostic, ...]:
-    """Translate known producer messages through an explicit stable registry."""
+    """Translate producer messages into typed diagnostics.
+
+    A :class:`DiagnosticMessage` maps through its kind. Any other string is an
+    informational ``conversion-note``, whatever its text says.
+    """
 
     if loss_locations and len(loss_locations) != len(losses):
         raise ValueError("loss_locations must align one-to-one with losses")
@@ -220,37 +193,26 @@ def diagnostics_from_messages(
     # would let one approval cover multiple source constructs.
     for ordinal, message in enumerate((*losses, *warnings)):
         location = loss_locations[ordinal] if ordinal < len(loss_locations) else None
-        spec = _EXACT_MESSAGE_CODES.get(message)
-        if (
-            spec is None
-            and message.startswith("inline HTML tag <")
-            and (
-                message.endswith(" dropped from Markdown") or message.endswith(" dropped — no equivalent in Confluence")
-            )
-        ):
-            spec = ("html-tag-stripped", "content_loss", "blocking")
-        elif spec is None and message == "inline <span> with unknown attributes stripped":
-            spec = ("html-tag-stripped", "structural_loss", "blocking")
-        if spec is None:
+        if not isinstance(message, DiagnosticMessage):
             diagnostics.append(
                 make_diagnostic(
                     code="conversion-note",
                     category="informational",
                     severity="informational",
-                    message=message,
+                    message=str(message),
                     source_fingerprint=fingerprint,
                     ordinal=ordinal,
                     location=location,
                 )
             )
             continue
-        code, category, severity = spec
+        code, category, severity = _PRODUCER_KINDS[message.kind]
         diagnostics.append(
             make_diagnostic(
                 code=code,
                 category=category,
                 severity=severity,
-                message=message,
+                message=str(message),
                 source_fingerprint=fingerprint,
                 ordinal=ordinal,
                 location=location,
@@ -264,7 +226,9 @@ __all__ = [
     "DiagnosticCategory",
     "DiagnosticLocation",
     "DiagnosticResolution",
+    "DiagnosticMessage",
     "DiagnosticSeverity",
+    "diagnostic_message",
     "diagnostics_from_messages",
     "make_diagnostic",
 ]

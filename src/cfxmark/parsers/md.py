@@ -73,6 +73,7 @@ from cfxmark.ast import (
     is_safe_local_path,
     parse_mixed_list_marker,
 )
+from cfxmark.diagnostics import diagnostic_message
 from cfxmark.exceptions import ParseError
 from cfxmark.image_metadata import (
     marker_transport_path,
@@ -125,9 +126,15 @@ def _placeholder(kind: str, index: int) -> str:
 
 _PLACEHOLDER_RE = re.compile(r"^(CFXMARK_OPAQUE|CFXMARK_DIRECTIVE|CFXMARK_PASSTHROUGH)-(\d+)-CFXMARK$")
 
-UNTRUSTED_OPAQUE_MESSAGE = "opaque Confluence storage in Markdown is not trusted and was not converted"
-DISALLOWED_URL_MESSAGE = "link or image URL scheme is not http, https or mailto and was removed"
-UNSAFE_IMAGE_PATH_MESSAGE = "image path is absolute or leaves its folder and was removed"
+UNTRUSTED_OPAQUE_MESSAGE = diagnostic_message(
+    "opaque-content-untrusted", "opaque Confluence storage in Markdown is not trusted and was not converted"
+)
+DISALLOWED_URL_MESSAGE = diagnostic_message(
+    "url-scheme-disallowed", "link or image URL scheme is not http, https or mailto and was removed"
+)
+UNSAFE_IMAGE_PATH_MESSAGE = diagnostic_message(
+    "attachment-path-unsafe", "image path is absolute or leaves its folder and was removed"
+)
 
 
 # ---------------------------------------------------------------------------
@@ -966,7 +973,11 @@ class _MdConverter:
                         continue
                 # Unknown HTML span — drop with warning (same policy as
                 # the non-span HTMLSpan handler).
-                self.warnings.append(f"inline HTML tag <{tag}> dropped — no equivalent in Confluence")
+                self.warnings.append(
+                    diagnostic_message(
+                        "html-tag-stripped", f"inline HTML tag <{tag}> dropped — no equivalent in Confluence"
+                    )
+                )
                 i += 1
                 continue
             out.extend(self._convert_inline(raw))
@@ -1132,7 +1143,7 @@ class _MdConverter:
             # yet are NOT comments, so they keep the generic message and its path.
             stripped = content.strip()
             if stripped.startswith("<!--") and stripped.endswith("-->"):
-                self.warnings.append("HTML comment dropped")
+                self.warnings.append(diagnostic_message("html-comment-dropped", "HTML comment dropped"))
                 return []
             self.warnings.append("unmatched inline HTML span dropped")
             return []

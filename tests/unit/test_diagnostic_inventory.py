@@ -24,7 +24,7 @@ import pathlib
 
 import pytest
 
-from cfxmark.diagnostics import _EXACT_MESSAGE_CODES
+from cfxmark.diagnostics import _PRODUCER_KINDS
 from cfxmark.migration_report import (
     _PRODUCER_EFFECTS,
     _SYNTHETIC_EFFECTS,
@@ -40,7 +40,7 @@ CONSENTABLE = {"converted", "removed", "unsupported"}
 # Constant lookup tables a producer may resolve its code through. Passing the
 # real objects keeps the gate honest: a renamed or re-keyed table changes what
 # the resolver sees instead of quietly matching a stale literal.
-_TABLES = {"_EXACT_MESSAGE_CODES": _EXACT_MESSAGE_CODES}
+_TABLES = {"_PRODUCER_KINDS": _PRODUCER_KINDS}
 
 
 def _callsites() -> list[CodeCallsite]:
@@ -49,7 +49,7 @@ def _callsites() -> list[CodeCallsite]:
 
 def _emittable_codes() -> dict[str, str]:
     """Every diagnostic code the package can emit, with where it comes from."""
-    found: dict[str, str] = {code: "diagnostics._EXACT_MESSAGE_CODES" for code, _c, _s in _EXACT_MESSAGE_CODES.values()}
+    found: dict[str, str] = {code: "diagnostics._PRODUCER_KINDS" for code, _c, _s in _PRODUCER_KINDS.values()}
     for site in _callsites():
         for code in site.codes:
             found.setdefault(code, f"{site.origin}:{site.line}")

@@ -66,6 +66,7 @@ from cfxmark.ast import (
     is_safe_code_language,
 )
 from cfxmark.colors import coarse_color
+from cfxmark.diagnostics import diagnostic_message
 from cfxmark.exceptions import ParseError
 from cfxmark.macros import MacroRegistry, default_registry
 from cfxmark.opaque import opaque_id_for
@@ -130,7 +131,9 @@ _BLOCK_TAGS_HTML = (
 _HTML_ENTITY_RE = re.compile(r"&([a-zA-Z][a-zA-Z0-9]{1,31});")
 _XML_SAFE_ENTITIES = frozenset({"amp", "lt", "gt", "quot", "apos"})
 _CDATA_SPLIT_RE = re.compile(r"(<!\[CDATA\[.*?\]\]>)", re.DOTALL)
-_UNSUPPORTED_CONTENT_MESSAGE = "unsupported Confluence content has no editable Markdown representation"
+_UNSUPPORTED_CONTENT_MESSAGE = diagnostic_message(
+    "unsupported-confluence-content", "unsupported Confluence content has no editable Markdown representation"
+)
 
 
 def _decode_html_entities(source: str) -> str:
@@ -410,7 +413,12 @@ def _parse_inline(
     for child in element:
         produced_at = len(nodes)
         if not isinstance(child.tag, str):
-            ctx.add_loss("XML comments and processing instructions are not represented in Markdown", child)
+            ctx.add_loss(
+                diagnostic_message(
+                    "xml-comment-dropped", "XML comments and processing instructions are not represented in Markdown"
+                ),
+                child,
+            )
             if child.tail:
                 nodes.append(Text(content=child.tail))
             previous_child = child
@@ -575,7 +583,9 @@ _EMOTICON_TEXT = {
 
 
 def _parse_emoticon(element: ET._Element, ctx: ParserContext) -> Text:
-    ctx.add_loss("Confluence emoticon macros are rendered as Unicode text", element)
+    ctx.add_loss(
+        diagnostic_message("emoticon-to-unicode", "Confluence emoticon macros are rendered as Unicode text"), element
+    )
     name = (element.get(ac_attr("name")) or "emoticon").strip().lower()
     return Text(content=_EMOTICON_TEXT.get(name, f":{name}:"))
 
@@ -673,7 +683,10 @@ def _parse_html_inline(
                 )
             return list(children)
         # A span we didn't unwrap — treat children as inline, lossy.
-        ctx.add_loss("inline <span> with unknown attributes stripped", element)
+        ctx.add_loss(
+            diagnostic_message("html-span-attributes-stripped", "inline <span> with unknown attributes stripped"),
+            element,
+        )
         return list(_parse_inline(element, ctx))
 
     # Unknown HTML element — preserve verbatim as inline opaque so the
@@ -763,13 +776,21 @@ def _parse_blocks(
 
     for child in parent:
         if not isinstance(child.tag, str):
-            ctx.add_loss("XML comments and processing instructions are not represented in Markdown", child)
+            ctx.add_loss(
+                diagnostic_message(
+                    "xml-comment-dropped", "XML comments and processing instructions are not represented in Markdown"
+                ),
+                child,
+            )
             if child.tail and child.tail.strip():
                 blocks.append(Paragraph(children=(Text(content=child.tail),)))
             continue
         if _is_layout_element(child):
             if ctx.layout_depth == 0:
-                ctx.add_loss("Confluence layout structure is flattened in Markdown", child)
+                ctx.add_loss(
+                    diagnostic_message("layout-flattened", "Confluence layout structure is flattened in Markdown"),
+                    child,
+                )
             # Confluence layout wrappers carry no semantic content of
             # their own — recurse and inline their children at this
             # level so we never have to wrap them in a placeholder
@@ -1082,8 +1103,12 @@ def _parse_pre(element: ET._Element, ctx: ParserContext) -> BlockNode | None:
 # Tables
 # ---------------------------------------------------------------------------
 
-_TABLE_SPAN_LIMIT_MESSAGE = "table cell span exceeds the safe editable limit"
-_TABLE_SPAN_OVERLAP_MESSAGE = "table cell spans overlap in the logical grid"
+_TABLE_SPAN_LIMIT_MESSAGE = diagnostic_message(
+    "table-cell-span-limit-exceeded", "table cell span exceeds the safe editable limit"
+)
+_TABLE_SPAN_OVERLAP_MESSAGE = diagnostic_message(
+    "table-cell-span-overlap", "table cell spans overlap in the logical grid"
+)
 
 
 def _parse_span_attr(value: str | None) -> int | None:
@@ -1334,13 +1359,24 @@ def _parse_table(element: ET._Element, ctx: ParserContext) -> BlockNode:
             for spanned_column in range(column, min(column + cell.colspan, column_count)):
                 alignments_by_column[spanned_column].add(cell.align)
     if any(len(cell_alignments) > 1 for cell_alignments in alignments_by_column):
-        ctx.add_loss("table column contains mixed cell alignments that Markdown cannot preserve", element)
+        ctx.add_loss(
+            diagnostic_message(
+                "table-column-alignment-mixed",
+                "table column contains mixed cell alignments that Markdown cannot preserve",
+            ),
+            element,
+        )
     alignments = tuple(
         next(iter(cell_alignments)) if len(cell_alignments) == 1 else CellAlign.NONE
         for cell_alignments in alignments_by_column
     )
     if header is None and body_rows:
-        ctx.add_loss("body-only tables require a synthetic Markdown header row", element)
+        ctx.add_loss(
+            diagnostic_message(
+                "body-only-table-header-synthesized", "body-only tables require a synthetic Markdown header row"
+            ),
+            element,
+        )
     return Table(header=header, body=tuple(body_rows), alignments=alignments)
 
 

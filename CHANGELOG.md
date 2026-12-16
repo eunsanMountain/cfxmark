@@ -74,6 +74,12 @@ earlier that contains one of them needs a fresh pull before its next publish.
 - `resolve_assets(strict_filenames=False)` now skips only the filename
   character checks; a write that would land outside `asset_dir` raises
   `AssetSecurityError` in both modes.
+- Diagnostic codes are attached by the producer. `cfxmark.diagnostics` gains
+  `DiagnosticMessage` / `diagnostic_message(kind, text)`;
+  `diagnostics_from_messages()` reads the kind and treats any other string as
+  an informational `conversion-note`, so rewording a message can no longer
+  change its code or severity. Codes and severities emitted by the public
+  conversion functions are unchanged.
 
 ### Security
 
@@ -93,7 +99,8 @@ Upgrading is recommended. This release hardens:
   names for markup characters;
 - crafted storage, Markdown and Jira wiki input now fails with a cfxmark error
   instead of an uncaught Python exception;
-- the confinement of attachment paths to the folder they belong to.
+- the confinement of attachment paths to the folder they belong to;
+- the binding of diagnostic codes to their producers.
 
 ## [0.6.1] - 2026-08-02
 

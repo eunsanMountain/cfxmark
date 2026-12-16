@@ -52,6 +52,7 @@ from cfxmark.diagnostics import (
     ConversionDiagnostic,
     DiagnosticLocation,
     DiagnosticResolution,
+    diagnostic_message,
     diagnostics_from_messages,
     make_diagnostic,
 )
@@ -350,7 +351,9 @@ def _validate_public_text_input(source: str) -> None:
         raise ParseError(f"input contains XML-incompatible Unicode character U+{codepoint:04X} at index {index}")
 
 
-_UNSAFE_ATTACHMENT_MESSAGE = "attachment filename is absolute or leaves its folder and was not listed"
+_UNSAFE_ATTACHMENT_MESSAGE = diagnostic_message(
+    "attachment-path-unsafe", "attachment filename is absolute or leaves its folder and was not listed"
+)
 
 
 def _enumerate_attachments(xhtml: str) -> tuple[str, ...]:
@@ -1485,7 +1488,12 @@ def to_md(
     else:
         losses = ()
     if opts.profile == "editable" and any(cell.background is not None for cell in extract_presentation(document).cells):
-        losses += ("table cell background is not represented by the string-only editable API",)
+        losses += (
+            diagnostic_message(
+                "table-cell-background-untracked",
+                "table cell background is not represented by the string-only editable API",
+            ),
+        )
     attachments = _enumerate_attachments(xhtml)
     losses += tuple(
         _UNSAFE_ATTACHMENT_MESSAGE for name in _enumerate_attachment_names(xhtml) if not is_safe_local_path(name)

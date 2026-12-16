@@ -86,6 +86,7 @@ from cfxmark.ast import (
     is_safe_code_language,
     is_safe_local_path,
 )
+from cfxmark.diagnostics import diagnostic_message
 from cfxmark.exceptions import ParseError
 from cfxmark.presentation import is_safe_color
 
@@ -160,7 +161,12 @@ class _ParseContext:
     def add_attachment(self, filename: str) -> None:
         if filename and not is_safe_local_path(filename):
             # Callers use these names as local paths.
-            self.losses.append("attachment filename is absolute or leaves its folder and was not listed")
+            self.losses.append(
+                diagnostic_message(
+                    "attachment-path-unsafe",
+                    "attachment filename is absolute or leaves its folder and was not listed",
+                )
+            )
             return
         if filename and filename not in self.attachments:
             self.attachments.append(filename)

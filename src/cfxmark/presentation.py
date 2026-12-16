@@ -22,6 +22,7 @@ from cfxmark.ast import (
     TableCell,
     TableRow,
 )
+from cfxmark.diagnostics import diagnostic_message
 from cfxmark.table_grid import bounded_table_grid_layout
 
 _HEX_RE = re.compile(r"^#([0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
@@ -212,7 +213,9 @@ def parse_cell_background(
         try:
             css_value = _css_background(attributes["style"])
         except ValueError:
-            return None, ("table cell background sources conflict",)
+            return None, (
+                diagnostic_message("table-cell-background-conflict", "table cell background sources conflict"),
+            )
         if css_value:
             candidates.append(("css-background-color", css_value))
     if not candidates:
@@ -224,9 +227,9 @@ def parse_cell_background(
             exact, equality_key, value_kind, semantic = parse_color(raw)
             parsed.append((source_encoding, exact, equality_key, value_kind, semantic))
     except ValueError:
-        return None, ("table cell background value is invalid",)
+        return None, (diagnostic_message("table-cell-background-invalid", "table cell background value is invalid"),)
     if len({item[2] for item in parsed}) != 1:
-        return None, ("table cell background sources conflict",)
+        return None, (diagnostic_message("table-cell-background-conflict", "table cell background sources conflict"),)
 
     source_encoding, exact, equality_key, value_kind, semantic = parsed[0]
     capability = capabilities.resolve(source_encoding, value_kind)

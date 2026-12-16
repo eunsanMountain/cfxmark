@@ -361,12 +361,12 @@ def test_grouping_is_not_part_of_the_hash() -> None:
 
 
 def test_diagnostics_translate_to_occurrences_with_stable_identity() -> None:
-    from cfxmark.diagnostics import diagnostics_from_messages
+    from cfxmark.diagnostics import diagnostic_message, diagnostics_from_messages
     from cfxmark.migration_report import occurrences_from_diagnostics
 
     diagnostics = diagnostics_from_messages(
         warnings=(),
-        losses=["Confluence layout structure is flattened in Markdown"],
+        losses=[diagnostic_message("layout-flattened", "Confluence layout structure is flattened in Markdown")],
         source="<p>x</p>",
     )
     first = occurrences_from_diagnostics(diagnostics, source_storage_sha256=SOURCE_SHA)
@@ -386,10 +386,10 @@ def test_repeated_diagnostics_at_one_location_keep_distinct_occurrence_ids() -> 
     ids differ for a reason unrelated to the ordinal, so the ordinal itself
     would never be exercised.
     """
-    from cfxmark.diagnostics import DiagnosticLocation, diagnostics_from_messages
+    from cfxmark.diagnostics import DiagnosticLocation, diagnostic_message, diagnostics_from_messages
     from cfxmark.migration_report import occurrences_from_diagnostics
 
-    message = "Confluence layout structure is flattened in Markdown"
+    message = diagnostic_message("layout-flattened", "Confluence layout structure is flattened in Markdown")
     location = DiagnosticLocation(semantic_path=("table[0]", "tr[1]"))
     diagnostics = diagnostics_from_messages(
         warnings=(),
@@ -420,12 +420,12 @@ def test_an_unknown_producer_message_becomes_a_fatal_occurrence() -> None:
 
 def test_translation_carries_no_producer_message_into_the_hash() -> None:
     """Producer wording is display-only; it must not anchor consent."""
-    from cfxmark.diagnostics import diagnostics_from_messages
+    from cfxmark.diagnostics import diagnostic_message, diagnostics_from_messages
     from cfxmark.migration_report import occurrences_from_diagnostics
 
     diagnostics = diagnostics_from_messages(
         warnings=(),
-        losses=["Confluence layout structure is flattened in Markdown"],
+        losses=[diagnostic_message("layout-flattened", "Confluence layout structure is flattened in Markdown")],
         source="<p>x</p>",
     )
     report = MigrationReport.build(
