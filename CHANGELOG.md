@@ -60,6 +60,11 @@ earlier that contains one of them needs a fresh pull before its next publish.
   written as `\:::`.
 - HTML5 entity names whose expansion contains `<`, `>`, `&`, `"` or `'`
   (`&LT;`, `&QUOT;`, `&nvlt;`, …) are read as that text, never as markup.
+- An ordered list whose `start` is not one to nine ASCII digits is preserved
+  as opaque storage. Comments and processing instructions inside `info`,
+  `note`, `warning`, `tip`, `expand`, `jira` and `toc` macros are skipped
+  instead of raising `AttributeError`; malformed image dimensions are ignored
+  or refused with `ParseError` instead of raising `ValueError`.
 
 ### Security
 
@@ -76,7 +81,9 @@ Upgrading is recommended. This release hardens:
 - the escaping of Markdown text written into Jira wiki markup;
 - the URL schemes and color values that Markdown can write into storage;
 - the reading of storage text that spells cfxmark syntax or uses entity
-  names for markup characters.
+  names for markup characters;
+- crafted storage, Markdown and Jira wiki input now fails with a cfxmark error
+  instead of an uncaught Python exception.
 
 ## [0.6.1] - 2026-08-02
 

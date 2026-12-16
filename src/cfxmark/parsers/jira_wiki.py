@@ -424,9 +424,9 @@ def _try_parse_image(text: str, start: int, ctx: _ParseContext) -> tuple[Image, 
             val = _unescape(val.strip())
             if key == "alt":
                 alt = val
-            elif key == "width" and val.isdigit():
+            elif key == "width" and re.fullmatch(r"[0-9]{1,9}", val):
                 width = int(val)
-            elif key == "height" and val.isdigit():
+            elif key == "height" and re.fullmatch(r"[0-9]{1,9}", val):
                 height = int(val)
             elif key == "thumbnail" and val.lower() in {"", "1", "true"}:
                 thumbnail = True

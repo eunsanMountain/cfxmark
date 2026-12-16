@@ -15,7 +15,7 @@ import lxml.etree as ET
 
 from cfxmark.ast import BlockNode, DirectiveMacro
 from cfxmark.macros.registry import BodyParser, BodyRenderer
-from cfxmark.xml_ns import AC, ac_attr, build_structured_macro
+from cfxmark.xml_ns import AC, ac_attr, build_structured_macro, strip_ns
 
 
 class ExpandHandler:
@@ -30,7 +30,7 @@ class ExpandHandler:
         parameters: list[tuple[str, str]] = []
         body_blocks: tuple[BlockNode, ...] = ()
         for child in element:
-            local = child.tag.rsplit("}", 1)[-1]
+            local = strip_ns(child.tag)
             if local == "parameter":
                 pname = child.get(ac_attr("name")) or ""
                 pvalue = (child.text or "").strip()

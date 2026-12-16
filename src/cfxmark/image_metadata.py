@@ -297,7 +297,7 @@ def _parse_marker_body(body: str) -> ImageMetadata:
         values[key] = value
 
     for key in ("w", "h"):
-        if key in values and not values[key].isdigit():
+        if key in values and re.fullmatch(r"[0-9]{1,9}", values[key]) is None:
             raise ParseError(f"image metadata {key!r} must be an integer")
     if values.get("thumbnail", "0") not in {"0", "1"}:
         raise ParseError("image metadata 'thumbnail' must be 0 or 1")

@@ -1272,9 +1272,9 @@ def _decode_image_url(
     if m:
         for pair in m.group("attrs").split(","):
             key, _, value = pair.partition("=")
-            if key == "w" and value.isdigit():
+            if key == "w" and re.fullmatch(r"[0-9]{1,9}", value):
                 width = int(value)
-            elif key == "h" and value.isdigit():
+            elif key == "h" and re.fullmatch(r"[0-9]{1,9}", value):
                 height = int(value)
             elif key == "thumbnail" and value == "1":
                 thumbnail = True

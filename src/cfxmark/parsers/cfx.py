@@ -938,12 +938,19 @@ def _is_paragraph_empty(nodes: tuple[InlineNode, ...]) -> bool:
     return True
 
 
-def _parse_list(element: ET._Element, ctx: ParserContext) -> List:
+_LIST_START_RE = re.compile(r"[0-9]{1,9}")
+
+
+def _parse_list(element: ET._Element, ctx: ParserContext) -> List | OpaqueBlock:
     tag = strip_ns(element.tag)
     list_type = ListType.BULLET if tag == "ul" else ListType.ORDERED
     start = 1
     start_attr = element.get("start")
-    if start_attr and start_attr.isdigit():
+    if start_attr:
+        # A Markdown list number has at most nine ASCII digits; any other
+        # start keeps the exact storage instead.
+        if not _LIST_START_RE.fullmatch(start_attr):
+            return _as_opaque(element, ctx)
         start = int(start_attr)
 
     items: list[ListItem] = []
