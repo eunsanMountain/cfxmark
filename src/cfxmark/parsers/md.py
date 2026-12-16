@@ -164,6 +164,14 @@ class _PreprocessResult:
     inline_opaque_bindings: dict[str, tuple[str, str]] = field(default_factory=dict)
     asset_src_map: dict[str, AssetMarkerBinding] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
+    _lines: tuple[str, list[str]] | None = field(default=None, init=False, repr=False, compare=False)
+
+    def source_lines(self) -> list[str]:
+        """``source.splitlines()``, split once however often it is asked for."""
+
+        if self._lines is None or self._lines[0] is not self.source:
+            self._lines = (self.source, self.source.splitlines())
+        return self._lines[1]
 
 
 _DIRECTIVE_OPEN_RE = re.compile(r"^:::\s+(?P<name>[a-zA-Z][a-zA-Z0-9_-]*)(?P<rest>.*)$")
@@ -347,16 +355,19 @@ def _has_ambiguous_table_code_pipe(source: str) -> bool:
     lines = source.splitlines()
     outside_fences = _lines_outside_fences(lines)
     table_rows: set[int] = set()
+    # Body lines already added: a table that starts inside them shares the rest.
+    body_scanned_to = 0
     for index in range(len(lines) - 1):
         if not outside_fences[index] or not outside_fences[index + 1]:
             continue
         if "|" not in lines[index] or not _is_gfm_table_delimiter(lines[index + 1]):
             continue
         table_rows.add(index)
-        body_index = index + 2
+        body_index = max(index + 2, body_scanned_to)
         while body_index < len(lines) and lines[body_index].strip():
             table_rows.add(body_index)
             body_index += 1
+        body_scanned_to = body_index
 
     return any(_line_has_ambiguous_code_pipe(lines[index]) for index in table_rows)
 
@@ -386,6 +397,38 @@ class _InlineDirectiveToken(span_token.SpanToken):
 
 if _InlineDirectiveToken not in span_token._token_types:
     span_token._token_types.insert(0, _InlineDirectiveToken)
+
+
+#: mistletoe rescans an inline run (a paragraph, heading or table cell) to its
+#: end for every unescaped ``]``, and compares every emphasis delimiter with
+#: the ones after it. A run whose length times its ``]`` count, plus the square
+#: of its ``*`` and ``_`` count, exceeds this is refused. The slowest shape
+#: measured at the limit (``[a](`` repeated) took about a second.
+MAX_INLINE_RUN_WORK = 2**25
+_ESCAPED_CHARACTER_RE = re.compile(r"\\.")
+
+
+def _inline_run_work(text: str) -> int:
+    unescaped = _ESCAPED_CHARACTER_RE.sub("", text)
+    delimiters = unescaped.count("*") + unescaped.count("_")
+    return len(text) * unescaped.count("]") + delimiters * delimiters
+
+
+class _InlineRunLimit(span_token.SpanToken):
+    """Refuse an inline run before mistletoe's own tokens scan it."""
+
+    @classmethod
+    def find(cls, string: str) -> list[re.Match[str]]:
+        if _inline_run_work(string) > MAX_INLINE_RUN_WORK:
+            raise ParseError(
+                f"a Markdown paragraph, heading or table cell of {len(string)} characters has too many "
+                "unescaped ], * or _ to convert in reasonable time; split it into shorter ones"
+            )
+        return []
+
+
+if _InlineRunLimit not in span_token._token_types:
+    span_token._token_types.insert(0, _InlineRunLimit)
 
 
 def _preprocess(
@@ -675,11 +718,11 @@ class _MdConverter:
                 pending = None
                 pending_mixed = None
                 continue
-            mixed = _mixed_list_items(child, self.pre.source)
+            mixed = _mixed_list_items(child, self.pre.source_lines())
             if mixed is not None:
                 pending_mixed = None if pending_mixed is not None else mixed
                 continue
-            marker = _list_shape_marker(child, self.pre.source)
+            marker = _list_shape_marker(child, self.pre.source_lines())
             if marker is not None:
                 # A second marker before a list is a contradiction we will not
                 # resolve by picking one.
@@ -802,7 +845,7 @@ class _MdConverter:
 
     def _convert_table(self, tok: block_token.Table) -> Table:
         alignments = [_convert_align(a) for a in getattr(tok, "column_align", []) or []]
-        source_lines = self.pre.source.splitlines()
+        source_lines = self.pre.source_lines()
         delimiter_line_index = getattr(tok, "line_number", 0)
         if 0 <= delimiter_line_index < len(source_lines):
             delimiter_line = source_lines[delimiter_line_index]
@@ -1153,7 +1196,7 @@ class _MdConverter:
         return []
 
 
-def _list_shape_marker(tok: block_token.BlockToken, source: str) -> bool | None:
+def _list_shape_marker(tok: block_token.BlockToken, lines: list[str]) -> bool | None:
     """The looseness a pull recorded for the next list, if this block is that note.
 
     The *whole* paragraph must be the marker and nothing else. Matching its first
@@ -1178,7 +1221,7 @@ def _list_shape_marker(tok: block_token.BlockToken, source: str) -> bool | None:
     children = list(getattr(tok, "children", None) or ())
     if len(children) != 1:
         return None
-    line = _marker_text(children[0], tok, source)
+    line = _marker_text(children[0], tok, lines)
     if line == TIGHT_LIST_MARKER:
         return False
     if line == LOOSE_LIST_MARKER:
@@ -1186,7 +1229,7 @@ def _list_shape_marker(tok: block_token.BlockToken, source: str) -> bool | None:
     return None
 
 
-def _marker_text(child: object, tok: block_token.BlockToken, source: str) -> str:
+def _marker_text(child: object, tok: block_token.BlockToken, lines: list[str]) -> str:
     """The marker this one-child paragraph spells, container prefix and all.
 
     The child's own content is authoritative and works at any depth. Indexing the outer
@@ -1198,7 +1241,6 @@ def _marker_text(child: object, tok: block_token.BlockToken, source: str) -> str
     if isinstance(content, str) and content.strip().startswith("<!--"):
         return content.strip()
     line_number = getattr(tok, "line_number", 0)
-    lines = source.splitlines()
     if not (1 <= line_number <= len(lines)):
         return ""
     return lines[line_number - 1].strip()
@@ -1218,7 +1260,7 @@ def _is_blank_paragraph_marker(tok: block_token.BlockToken) -> bool:
     )
 
 
-def _mixed_list_items(tok: block_token.BlockToken, source: str) -> tuple[int, ...] | None:
+def _mixed_list_items(tok: block_token.BlockToken, lines: list[str]) -> tuple[int, ...] | None:
     """The item indices a mixed marker above this list names, if any.
 
     The *whole* paragraph must be the marker, for the same reason `_list_shape_marker`
@@ -1238,7 +1280,7 @@ def _mixed_list_items(tok: block_token.BlockToken, source: str) -> tuple[int, ..
     if len(list(getattr(tok, "children", None) or ())) != 1:
         return None
     children = list(getattr(tok, "children", None) or ())
-    return parse_mixed_list_marker(_marker_text(children[0], tok, source))
+    return parse_mixed_list_marker(_marker_text(children[0], tok, lines))
 
 
 def _plain_span_text(tokens: list[span_token.SpanToken]) -> str:

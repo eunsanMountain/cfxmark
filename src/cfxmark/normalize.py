@@ -806,11 +806,12 @@ def _strip_trailing_breaks(root: ET._Element) -> None:
         if strip_ns(el.tag) not in _TRIM_TAGS:
             continue
         # Repeatedly remove trailing <br/> children with no significant tail.
+        # ``len()`` of an lxml element walks its children; ``el[-1]`` does not.
         while True:
-            children = list(el)
-            if not children:
+            try:
+                last = el[-1]
+            except IndexError:
                 break
-            last = children[-1]
             if not isinstance(last.tag, str) or strip_ns(last.tag) != "br":
                 break
             if last.tail and last.tail.strip():
@@ -827,23 +828,18 @@ def _strip_empty_breaks(root: ET._Element) -> None:
     """
 
     for el in list(root.iter()):
-        if not isinstance(el.tag, str):
+        # Drop a <br/> that has no surrounding text inside the parent and
+        # is the only child.
+        if not isinstance(el.tag, str) or len(el) != 1:
             continue
-        for child in list(el):
-            if not isinstance(child.tag, str):
-                continue
-            if strip_ns(child.tag) != "br":
-                continue
-            # Drop a <br/> that has no surrounding text inside the
-            # parent and is the only child.
-            siblings = list(el)
-            if len(siblings) != 1:
-                continue
-            if el.text and el.text.strip():
-                continue
-            if child.tail and child.tail.strip():
-                continue
-            el.remove(child)
+        child = el[0]
+        if not isinstance(child.tag, str) or strip_ns(child.tag) != "br":
+            continue
+        if el.text and el.text.strip():
+            continue
+        if child.tail and child.tail.strip():
+            continue
+        el.remove(child)
 
 
 _COSMETIC_CODE_PARAMS = frozenset({"linenumbers", "firstline", "collapse", "theme", "title"})

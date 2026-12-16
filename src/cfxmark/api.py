@@ -15,6 +15,7 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from contextlib import suppress
 from dataclasses import asdict, dataclass, field, fields, is_dataclass, replace
+from itertools import islice
 from typing import Literal
 from urllib.parse import unquote, urlsplit
 
@@ -115,7 +116,15 @@ from cfxmark.source_map import (
     build_candidate_source_maps,
     operation_id,
 )
-from cfxmark.xml_ns import AC_URI, ac_attr, ns_of, storage_semantic_path, strip_ns
+from cfxmark.xml_ns import (
+    AC_URI,
+    SiblingComponents,
+    ac_attr,
+    ns_of,
+    storage_node_name,
+    storage_semantic_path,
+    strip_ns,
+)
 
 _TABLE_ISLAND_NONLOCAL_CODES = frozenset({"semantic-mapping-ambiguous", "table-cell-span-overlap"})
 _LOCALIZED_REMOTE_PRESERVABLE_CODES = frozenset({"empty-paragraph-dropped", "emoticon-to-unicode", "html-tag-stripped"})
@@ -155,6 +164,7 @@ def _nested_ordered_list_start_loss_paths(xhtml: str) -> tuple[tuple[str, ...], 
 
     root = _parse_fragment_to_element(xhtml)
     paths: list[tuple[str, ...]] = []
+    path_cache: SiblingComponents = {}
     for element in root.iterdescendants():
         if not isinstance(element.tag, str) or strip_ns(element.tag) != "ol":
             continue
@@ -169,7 +179,7 @@ def _nested_ordered_list_start_loss_paths(xhtml: str) -> tuple[tuple[str, ...], 
         # inline text -- exactly the shape the atomic rewrite reproduces.
         if element.getprevious() is not None or not (parent.text or "").strip():
             continue
-        paths.append(storage_semantic_path(root, element))
+        paths.append(storage_semantic_path(root, element, path_cache))
     return tuple(paths)
 
 
@@ -905,8 +915,9 @@ def _resolve_storage_migrations_from_diagnostics(
 ) -> str:
     diagnostics_by_occurrence = {item.occurrence_id: item for item in diagnostics}
     root = _parse_fragment_to_element(xhtml)
+    path_cache: SiblingComponents = {}
     elements_by_path = {
-        storage_semantic_path(root, element): element
+        storage_semantic_path(root, element, path_cache): element
         for element in root.iterdescendants()
         if isinstance(element.tag, str)
     }
@@ -940,8 +951,27 @@ def _resolve_storage_migrations_from_diagnostics(
 
 
 def _storage_node_at_path(root: ET._Element, path: tuple[str, ...]) -> ET._Element | None:
-    matches = [element for element in root.iterdescendants() if storage_semantic_path(root, element) == path]
-    return matches[0] if len(matches) == 1 else None
+    """Return the descendant whose ``storage_semantic_path`` is ``path``.
+
+    Follows the path one component at a time instead of computing the path
+    of every descendant.
+    """
+
+    current = root
+    for component in path:
+        name, separator, ordinal_text = component.rpartition("[")
+        try:
+            ordinal = int(ordinal_text.removesuffix("]"))
+        except ValueError:
+            return None
+        if not separator or ordinal < 0 or component != f"{name}[{ordinal}]":
+            return None
+        named = (child for child in current if storage_node_name(child) == name)
+        found = next(islice(named, ordinal, None), None)
+        if found is None:
+            return None
+        current = found
+    return current if current is not root else None
 
 
 def _append_at_node_position(node: ET._Element, value: str) -> None:

@@ -36,6 +36,7 @@ def build_remote_subtrees(
     if len(top_nodes) != len(document.children):
         return ()
     source_root = _parse_fragment_to_element(source_xhtml)
+    source_children: NamedChildren = {}
     cursor = 0
     result: list[RemoteSubtreeArtifact] = []
     for block, semantic_node in zip(document.children, top_nodes, strict=True):
@@ -49,7 +50,7 @@ def build_remote_subtrees(
             return ()
         end = start + len(projection)
         cursor = end
-        element = _element_at_path(source_root, block.source_path)
+        element = _element_at_path(source_root, block.source_path, source_children)
         if element is None:
             return ()
         raw = _serialize_element(element)
@@ -160,11 +161,8 @@ def apply_remote_subtree_splice(
 
     if not remote_subtrees:
         return candidate_xhtml, source_map_entries, (), (), (), (), ()
-    reusable = tuple(
-        item
-        for item in remote_subtrees
-        if _subtree_reusable(item.node_id, base_nodes, candidate_nodes, edit_operations)
-    )
+    blocked, candidate_ids = _subtrees_touched_by_edits(base_nodes, candidate_nodes, edit_operations)
+    reusable = tuple(item for item in remote_subtrees if item.node_id not in blocked and item.node_id in candidate_ids)
     if not reusable:
         return candidate_xhtml, source_map_entries, (), (), (), (), ()
     required = tuple(item.node_id for item in reusable)
@@ -176,10 +174,15 @@ def apply_remote_subtree_splice(
     original_paths = _semantic_element_paths(candidate_root)
     candidate_paths = _candidate_paths(source_map_entries)
     planned: list[tuple[RemoteSubtreeArtifact, ET._Element, ET._Element, tuple[str, ...]]] = []
+    # Neither tree changes until every element is planned.
+    source_children: NamedChildren = {}
+    candidate_children: NamedChildren = {}
     for artifact in reusable:
-        source_element = _element_at_path(source_root, artifact.remote_node_path)
+        source_element = _element_at_path(source_root, artifact.remote_node_path, source_children)
         target_path = candidate_paths.get(artifact.node_id)
-        target_element = _element_at_path(candidate_root, target_path) if target_path is not None else None
+        target_element = (
+            _element_at_path(candidate_root, target_path, candidate_children) if target_path is not None else None
+        )
         if source_element is None or target_element is None or target_element.getparent() is None:
             continue
         source_raw = _serialize_element(source_element)
@@ -307,42 +310,72 @@ def _candidate_paths(entries: tuple[SourceMapEntry, ...]) -> dict[str, tuple[str
     return {node_id: _common_prefix(paths) for node_id, paths in grouped.items() if paths}
 
 
-def _subtree_reusable(
-    node_id: str,
+def _subtrees_touched_by_edits(
     base_nodes: tuple[SemanticNode, ...],
     candidate_nodes: tuple[SemanticNode, ...],
     operations: tuple[EditOperation, ...],
-) -> bool:
+) -> tuple[set[str], set[str]]:
+    """Return the node ids an edit lies inside, and the candidate node ids.
+
+    A remote subtree is reusable when its node is a candidate node and no
+    operation touches it: no node an operation names, and no parent it
+    inserts into, deletes from or moves between, lies inside it. A move
+    of the subtree itself is the exception and does not count for it.
+    Walking up from each operation once replaces checking every operation
+    for every subtree.
+    """
+
     base_parents = {node.node_id: node.parent_id for node in base_nodes}
     candidate_parents = {node.node_id: node.parent_id for node in candidate_nodes}
 
-    def inside(candidate: str | None, parents: dict[str, str | None]) -> bool:
-        current = candidate
+    def ancestors(node_id: str | None, parents: dict[str, str | None]) -> set[str]:
+        found: set[str] = set()
+        current = node_id
         while current is not None:
-            if current == node_id:
-                return True
+            found.add(current)
             current = parents.get(current)
-        return False
+        return found
 
+    blocked: set[str] = set()
     for operation in operations:
-        if operation.kind == "move" and operation.base_node_id == node_id:
-            continue
-        if inside(operation.base_node_id, base_parents) or inside(operation.edited_node_id, candidate_parents):
-            return False
-        if operation.kind == "insert" and inside(operation.new_parent_id, candidate_parents):
-            return False
-        if operation.kind == "delete" and inside(operation.old_parent_id, base_parents):
-            return False
-        if operation.kind == "move" and (
-            inside(operation.old_parent_id, base_parents) or inside(operation.new_parent_id, candidate_parents)
-        ):
-            return False
-    return node_id in candidate_parents
+        touched = ancestors(operation.base_node_id, base_parents) | ancestors(
+            operation.edited_node_id, candidate_parents
+        )
+        if operation.kind == "insert":
+            touched |= ancestors(operation.new_parent_id, candidate_parents)
+        if operation.kind == "delete":
+            touched |= ancestors(operation.old_parent_id, base_parents)
+        if operation.kind == "move":
+            touched |= ancestors(operation.old_parent_id, base_parents)
+            touched |= ancestors(operation.new_parent_id, candidate_parents)
+            touched.discard(operation.base_node_id)
+        blocked |= touched
+    return blocked, set(candidate_parents)
 
 
-def _element_at_path(root: ET._Element, path: tuple[str, ...] | None) -> ET._Element | None:
+#: Children of one parent grouped by storage name, keyed by parent element.
+#: Valid only while the tree is not changed.
+NamedChildren = dict[ET._Element, dict[str, list[ET._Element]]]
+
+
+def _children_named(parent: ET._Element, name: str, cache: NamedChildren) -> list[ET._Element]:
+    grouped = cache.get(parent)
+    if grouped is None:
+        grouped = cache[parent] = defaultdict(list)
+        for child in parent:
+            grouped[storage_node_name(child)].append(child)
+    return grouped.get(name, [])
+
+
+def _element_at_path(
+    root: ET._Element,
+    path: tuple[str, ...] | None,
+    cache: NamedChildren | None = None,
+) -> ET._Element | None:
     if not path:
         return None
+    if cache is None:
+        cache = {}
     current = root
     for component in path:
         if component == "#fragment[0]":
@@ -354,7 +387,7 @@ def _element_at_path(root: ET._Element, path: tuple[str, ...] | None) -> ET._Ele
             ordinal = int(ordinal_text[:-1])
         except ValueError:
             return None
-        matches = [child for child in current if storage_node_name(child) == name]
+        matches = _children_named(current, name, cache)
         if ordinal >= len(matches):
             return None
         current = matches[ordinal]

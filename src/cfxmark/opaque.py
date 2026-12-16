@@ -42,6 +42,7 @@ import base64
 import binascii
 import hashlib
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from urllib.parse import unquote
 
@@ -704,11 +705,28 @@ def _markdown_context_ranges(
     code_ranges: list[tuple[int, int]] = []
     comment_ranges: list[tuple[int, int]] = []
     raw_html_ranges: list[tuple[int, int]] = []
+    #: (line start a paragraph scan began at, the paragraph end it found)
+    paragraph_scan = (-1, -2)
+    #: needle -> (searched from, line end, found at): a long line with many
+    #: code spans searched to its end once per span.
+    line_finds: dict[str, tuple[int, int, int]] = {}
+
+    def find_in_line(needle: str, start: int, end: int) -> int:
+        cached = line_finds.get(needle)
+        if cached is not None and cached[1] == end and cached[0] <= start and (cached[2] < 0 or start <= cached[2]):
+            return cached[2]
+        found = text.find(needle, start, end)
+        line_finds[needle] = (start, end, found)
+        return found
+
     cursor = 0
+    line_start = end = 0
     while cursor < len(text):
         invalid_fence_run_end: int | None = None
-        line_start = text.rfind("\n", 0, cursor) + 1
-        end = _line_end(text, cursor)
+        # Locate the line once, not once per span on it.
+        if not line_start <= cursor < end:
+            line_start = text.rfind("\n", 0, cursor) + 1
+            end = _line_end(text, cursor)
         if cursor == line_start:
             line = text[line_start:end].rstrip("\r\n")
             content_start = _container_content_start(line)
@@ -717,7 +735,10 @@ def _markdown_context_ranges(
             if fence is not None and fence.group("marker").startswith("`") and "`" in content[fence.end() :]:
                 invalid_fence_run_start = line_start + content_start + fence.start("marker")
                 invalid_fence_run_end = line_start + content_start + fence.end()
-                paragraph_end = _paragraph_end(text, end)
+                # Every line of one paragraph shares its end: scan only past it.
+                if not paragraph_scan[0] <= end <= paragraph_scan[1]:
+                    paragraph_scan = (end, _paragraph_end(text, end))
+                paragraph_end = paragraph_scan[1]
                 inline_code_end = _find_code_span_end(
                     text,
                     invalid_fence_run_start,
@@ -756,8 +777,8 @@ def _markdown_context_ranges(
                 cursor = invalid_fence_run_end
                 continue
 
-        backtick = text.find("`", cursor, end)
-        comment = text.find("<!--", cursor, end)
+        backtick = find_in_line("`", cursor, end)
+        comment = find_in_line("<!--", cursor, end)
         starts = [item for item in (backtick, comment) if item >= 0]
         if not starts:
             cursor = end
@@ -847,6 +868,29 @@ class InlineOpaqueRef:
     replacement_suffix: str = ""
 
 
+_INLINE_LABEL_RUN_RE = re.compile(r"\[(?:\\.|[^\]\\])*")
+
+
+def _finditer_inline_refs(pattern: re.Pattern[str], text: str) -> Iterator[re.Match[str]]:
+    """``pattern.finditer(text)`` in linear time for the inline reference patterns.
+
+    Their label runs from ``[`` to the first unescaped ``]``, so a failed
+    match retried from every later ``[`` scanned the same label again. Every
+    ``[`` inside a failed label stops at the same place and fails too.
+    """
+
+    cursor = 0
+    while (start := text.find("[", cursor)) >= 0:
+        match = pattern.match(text, start)
+        if match is not None:
+            yield match
+            cursor = match.end()
+            continue
+        label = _INLINE_LABEL_RUN_RE.match(text, start)
+        assert label is not None
+        cursor = max(label.end(), start + 1)
+
+
 def find_inline_opaque_refs(text: str) -> list[InlineOpaqueRef]:
     """Locate reachable legacy and managed inline opaque references."""
 
@@ -857,7 +901,7 @@ def find_inline_opaque_refs(text: str) -> list[InlineOpaqueRef]:
         (_INLINE_LINK_RE, "", ""),
         (_INLINE_MANAGED_RE, "(", ")"),
     ):
-        for m in pattern.finditer(text):
+        for m in _finditer_inline_refs(pattern, text):
             if (
                 _inside_ranges(m.start(), code_ranges)
                 or _inside_ranges(m.start(), comment_ranges)
@@ -930,13 +974,31 @@ _PAYLOADS_SECTION_RE = re.compile(
 )
 
 
+def _payload_section_matches(source: str) -> Iterator[re.Match[str]]:
+    """``_PAYLOADS_SECTION_RE.finditer(source)`` in linear time.
+
+    The regex retries its lazy body from every opening line, so openers
+    without a closing line cost quadratic time. A match exists only while
+    a closing line follows the next opener, which ``str.find`` checks first.
+    """
+
+    cursor = 0
+    while (begin := source.find(PAYLOADS_BEGIN, cursor)) >= 0:
+        if source.find(PAYLOADS_END, begin + len(PAYLOADS_BEGIN)) < 0:
+            return
+        match = _PAYLOADS_SECTION_RE.match(source, begin)
+        assert match is not None
+        yield match
+        cursor = match.end()
+
+
 def _active_payload_sections(source: str) -> tuple[re.Match[str], ...]:
     """Return payload sidecars outside Markdown literal and outer-comment contexts."""
 
     code_ranges, comment_ranges, raw_html_ranges = _markdown_context_ranges(source)
     return tuple(
         match
-        for match in _PAYLOADS_SECTION_RE.finditer(source)
+        for match in _payload_section_matches(source)
         if not _inside_ranges(match.start(), code_ranges)
         and not any(start < match.start() < end for start, end in comment_ranges)
         and not _inside_ranges(match.start(), raw_html_ranges)

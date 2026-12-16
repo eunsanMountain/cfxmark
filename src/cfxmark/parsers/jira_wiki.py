@@ -50,6 +50,7 @@ Unsupported constructs
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from cfxmark.ast import (
@@ -138,6 +139,7 @@ _LIST_MARKER_RE = re.compile(r"^\s*([*#\-]+)(?:\s+(.*))?$")
 _MACRO_OPEN_RE = re.compile(r"^\s*\{([a-zA-Z][a-zA-Z0-9_-]*)(?::([^}]*))?\}")
 _BLOCKQUOTE_RE = re.compile(r"^bq\.\s+(.*)$")
 _HORIZONTAL_RULE_RE = re.compile(r"^-{4,}\s*$")
+_INLINE_MACRO_NAME_RE = re.compile(r"\{([a-zA-Z][a-zA-Z0-9_-]*)")
 
 
 # ---------------------------------------------------------------------------
@@ -157,6 +159,34 @@ class _ParseContext:
     #: issue would never mention them, and nothing said why.
     losses: list[str] = field(default_factory=list)
     attachments: list[str] = field(default_factory=list)
+    #: Last forward scan per (text, what it looked for): (scanned from, found at).
+    scans: dict[tuple[str, str], tuple[int, int]] = field(default_factory=dict, repr=False)
+    #: Closing ``]`` of each ``[`` per text, see :func:`_bracket_closers`.
+    bracket_closers: dict[str, dict[int, int]] = field(default_factory=dict, repr=False)
+
+    def find(self, text: str, needle: str, start: int) -> int:
+        """``text.find(needle, start)``, reusing the last answer for this needle.
+
+        Inline openers are tried left to right, and each one used to search
+        to the end of the text again; an answer found from an earlier start
+        stays the answer for every start up to it.
+        """
+
+        return self.scan(text, needle, start, lambda value, at: _find_or_end(value, needle, at))
+
+    def scan(self, text: str, key: str, start: int, scan: Callable[[str, int], int]) -> int:
+        """Return ``scan(text, start)``, cached for later starts up to its answer.
+
+        ``scan`` must stop at the same index from every start between an
+        earlier start and the index it stopped at.
+        """
+
+        cached = self.scans.get((text, key))
+        if cached is not None and cached[0] <= start <= cached[1]:
+            return cached[1]
+        stop = scan(text, start)
+        self.scans[(text, key)] = (start, stop)
+        return stop
 
     def add_attachment(self, filename: str) -> None:
         if filename and not is_safe_local_path(filename):
@@ -175,6 +205,40 @@ class _ParseContext:
 # ---------------------------------------------------------------------------
 # Inline parsing
 # ---------------------------------------------------------------------------
+
+
+def _find_or_end(text: str, needle: str, start: int) -> int:
+    found = text.find(needle, start)
+    return len(text) if found < 0 else found
+
+
+def _bracket_closers(text: str) -> dict[int, int]:
+    """Map each unescaped ``[`` to the ``]`` that brings its depth back to zero.
+
+    Gives the answer of the depth scan in :func:`_try_parse_link` for every
+    opener in one pass. A newline ends every open bracket, as it ends that
+    scan. Whether a character is escaped depends only on the backslashes
+    right before it, so scanning from the start of the text agrees with
+    scanning from any opener.
+    """
+
+    closers: dict[int, int] = {}
+    open_brackets: list[int] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if ch == "\n":
+            open_brackets.clear()
+        elif ch == "[":
+            open_brackets.append(i)
+        elif ch == "]" and open_brackets:
+            closers[open_brackets.pop()] = i
+        i += 1
+    return closers
 
 
 def _is_word_char(ch: str) -> bool:
@@ -212,7 +276,7 @@ def _is_emphasis_right_boundary(text: str, i: int) -> bool:
     return not _is_word_char(text[i])
 
 
-def _find_emphasis_close(text: str, start: int, marker: str) -> int | None:
+def _find_emphasis_close(text: str, start: int, marker: str, ctx: _ParseContext) -> int | None:
     """Locate the matching closing emphasis marker for a run opened at
     ``text[start]``. Returns the index of the closing marker, or
     ``None`` if there is no valid pair on the same line.
@@ -228,33 +292,32 @@ def _find_emphasis_close(text: str, start: int, marker: str) -> int | None:
     """
 
     n = len(text)
-    if start + 1 >= n or text[start + 1].isspace():
+    # ``**`` is not ``*<empty>*``.
+    if start + 1 >= n or text[start + 1].isspace() or text[start + 1] == marker:
         return None
-    i = start + 1
+    stop = ctx.scan(text, marker, start + 1, lambda value, at: _emphasis_scan_stop(value, at, marker))
+    return stop if stop < n and text[stop] == marker else None
+
+
+def _emphasis_scan_stop(text: str, start: int, marker: str) -> int:
+    """Index of the closing ``marker``, or of the newline or the end that ends the run."""
+
+    n = len(text)
+    i = start
     while i < n:
         ch = text[i]
         if ch == "\\" and i + 1 < n:
             i += 2
             continue
         if ch == "\n":
-            return None
-        if ch == marker:
-            # Disallow ``**`` being parsed as ``*<empty>*``.
-            if i == start + 1:
-                return None
-            # The character *before* the closer cannot be whitespace —
-            # ``*bold *`` is literal, not bold.
-            if text[i - 1].isspace():
-                i += 1
-                continue
-            if _is_emphasis_right_boundary(text, i + 1):
-                return i
-            # Right boundary failed — this closer is part of plain
-            # text. Keep scanning for a later close.
-            i += 1
-            continue
+            return i
+        # The character *before* the closer cannot be whitespace --
+        # ``*bold *`` is literal, not bold -- and the closer must sit at a
+        # right boundary; otherwise it is part of plain text.
+        if ch == marker and not text[i - 1].isspace() and _is_emphasis_right_boundary(text, i + 1):
+            return i
         i += 1
-    return None
+    return n
 
 
 def _try_parse_inline_macro(text: str, start: int, ctx: _ParseContext) -> tuple[list[InlineNode], int] | None:
@@ -269,20 +332,28 @@ def _try_parse_inline_macro(text: str, start: int, ctx: _ParseContext) -> tuple[
     n = len(text)
     if start >= n or text[start] != "{":
         return None
-    m = re.match(r"\{([a-zA-Z][a-zA-Z0-9_-]*)(?::([^}]*))?\}", text[start:])
-    if m is None:
+    name_match = _INLINE_MACRO_NAME_RE.match(text, start)
+    if name_match is None or name_match.group(1) != "color":
         return None
-    name = m.group(1)
-    if name != "color":
+    # Look for the ``}`` that ends the opener only once one could matter:
+    # searching from every ``{`` grew with the square of the input.
+    if name_match.end() < n and text[name_match.end()] == ":":
+        open_close = ctx.find(text, "}", name_match.end())
+        if open_close == n:
+            return None
+        color_value = text[name_match.end() + 1 : open_close]
+        open_end = open_close + 1
+    elif name_match.end() < n and text[name_match.end()] == "}":
+        color_value = ""
+        open_end = name_match.end() + 1
+    else:
         return None
-    open_end = start + m.end()
     close_marker = "{color}"
-    close_idx = text.find(close_marker, open_end)
-    if close_idx == -1:
+    close_idx = ctx.find(text, close_marker, open_end)
+    if close_idx == n:
         return None
     inner = text[open_end:close_idx]
     inner_nodes = _parse_inline(inner, ctx)
-    color_value = m.group(2) or ""
     if not is_safe_color(color_value):
         ctx.warnings.append("color value is not one CSS color and was dropped")
         return list(inner_nodes), close_idx + len(close_marker)
@@ -315,23 +386,11 @@ def _try_parse_link(text: str, start: int, ctx: _ParseContext) -> tuple[InlineNo
     n = len(text)
     if start >= n or text[start] != "[":
         return None
-    depth = 1
-    i = start + 1
-    while i < n:
-        ch = text[i]
-        if ch == "\\" and i + 1 < n:
-            i += 2
-            continue
-        if ch == "\n":
-            return None
-        if ch == "[":
-            depth += 1
-        elif ch == "]":
-            depth -= 1
-            if depth == 0:
-                break
-        i += 1
-    if i >= n or depth != 0:
+    closers = ctx.bracket_closers.get(text)
+    if closers is None:
+        closers = ctx.bracket_closers[text] = _bracket_closers(text)
+    i = closers.get(start, n)
+    if i >= n:
         return None
     inner = text[start + 1 : i]
     next_i = i + 1
@@ -485,12 +544,12 @@ def _split_unescaped(text: str, delimiter: str, *, maxsplit: int = -1) -> list[s
     return parts
 
 
-def _try_parse_monospace(text: str, start: int) -> tuple[InlineCode, int] | None:
+def _try_parse_monospace(text: str, start: int, ctx: _ParseContext) -> tuple[InlineCode, int] | None:
     """Try to parse ``{{content}}`` monospace."""
     if text[start : start + 2] != "{{":
         return None
-    end = text.find("}}", start + 2)
-    if end == -1:
+    end = ctx.find(text, "}}", start + 2)
+    if end == len(text):
         return None
     content = text[start + 2 : end]
     return InlineCode(content=content), end + 2
@@ -583,7 +642,7 @@ def _parse_inline(
             continue
 
         # Monospace {{...}}
-        mono = _try_parse_monospace(text, i)
+        mono = _try_parse_monospace(text, i, ctx)
         if mono is not None:
             node, next_i = mono
             flush_buf()
@@ -628,8 +687,8 @@ def _parse_inline(
 
         # Citation ??...??
         if ch == "?" and i + 1 < n and text[i + 1] == "?":
-            cite_close = text.find("??", i + 2)
-            if cite_close != -1:
+            cite_close = ctx.find(text, "??", i + 2)
+            if cite_close != n:
                 inner = text[i + 2 : cite_close]
                 inner_nodes = _parse_inline(inner, ctx)
                 flush_buf()
@@ -641,7 +700,7 @@ def _parse_inline(
         if ch in _EMPHASIS_NODE:
             # Boundary check on the opener.
             if _is_emphasis_left_boundary(text, i):
-                close = _find_emphasis_close(text, i, ch)
+                close = _find_emphasis_close(text, i, ch, ctx)
                 if close is not None:
                     inner = text[i + 1 : close]
                     inner_nodes = _parse_inline(inner, ctx)

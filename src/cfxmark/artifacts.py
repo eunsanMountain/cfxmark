@@ -65,7 +65,7 @@ from cfxmark.source_map import (
     stable_node_id,
 )
 from cfxmark.storage_map import extract_storage_source, storage_leaf_identity
-from cfxmark.xml_ns import storage_node_name, storage_semantic_path, strip_ns
+from cfxmark.xml_ns import SiblingComponents, storage_node_name, storage_semantic_path, strip_ns
 
 if TYPE_CHECKING:
     from cfxmark.api import ConversionOptions
@@ -1981,15 +1981,18 @@ def collateral_diagnostics(source: str, candidate: str) -> tuple[ConversionDiagn
     source_root = _parse_fragment_to_element(source)
     candidate_root = _parse_fragment_to_element(candidate)
     source_fingerprint = hashlib.sha256(source.encode()).hexdigest()
+    candidate_paths: SiblingComponents = {}
     candidate_by_path = {
-        storage_semantic_path(candidate_root, element): element for element in candidate_root.iterdescendants()
+        storage_semantic_path(candidate_root, element, candidate_paths): element
+        for element in candidate_root.iterdescendants()
     }
     candidate_tags = {element.tag for element in candidate_root.iterdescendants() if isinstance(element.tag, str)}
     specs: list[tuple[str, DiagnosticCategory, DiagnosticSeverity, str, tuple[str, ...]]] = []
 
     text_hosts = {"p", "li", "td", "th", "h1", "h2", "h3", "h4", "h5", "h6"}
+    source_paths: SiblingComponents = {}
     for element in source_root.iterdescendants():
-        path = storage_semantic_path(source_root, element)
+        path = storage_semantic_path(source_root, element, source_paths)
         candidate_element = candidate_by_path.get(path)
         if isinstance(element.tag, str) and strip_ns(element.tag) in text_hosts:
             source_text = element.text

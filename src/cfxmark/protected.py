@@ -43,7 +43,7 @@ from cfxmark.opaque import opaque_id_for, serialize_inline_opaque, serialize_opa
 from cfxmark.parsers.cfx import _parse_fragment_to_element, _serialize_element
 from cfxmark.parsers.md import _has_unescaped_pipe, _is_gfm_table_delimiter, _lines_outside_fences
 from cfxmark.source_map import EditOperation, SemanticMappingAmbiguous, SemanticNode, match_edit_operations
-from cfxmark.xml_ns import storage_node_name, storage_semantic_path
+from cfxmark.xml_ns import SiblingComponents, storage_node_name, storage_semantic_path
 
 
 def protected_projection(node: InlineOpaque | OpaqueBlock) -> str:
@@ -558,11 +558,12 @@ def build_protected_region_proofs(
         return (), ()
     root = _parse_fragment_to_element(xhtml)
     actual_paths: dict[str, list[tuple[str, ...]]] = {}
+    path_cache: SiblingComponents = {}
     for element in root.iterdescendants():
         if not isinstance(element.tag, str):
             continue
         raw = _serialize_element(element)
-        actual_paths.setdefault(_sha256(raw), []).append(storage_semantic_path(root, element))
+        actual_paths.setdefault(_sha256(raw), []).append(storage_semantic_path(root, element, path_cache))
     unused_paths = {fingerprint: list(paths) for fingerprint, paths in actual_paths.items()}
     proofs: list[ProtectedRegionProof] = []
     missing: list[str] = []

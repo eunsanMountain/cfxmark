@@ -108,18 +108,46 @@ def storage_node_name(element: ET._Element) -> str:
     return "#node"
 
 
-def storage_semantic_path(root: ET._Element, element: ET._Element) -> tuple[str, ...]:
-    """Return the exact document-order path used by storage leaf extraction."""
+#: Path components of the children of one parent, keyed by parent element.
+#: Holding the elements keeps lxml's proxies alive, so later lookups of the
+#: same nodes hit the same keys. Valid only while the tree is not changed.
+SiblingComponents = dict[ET._Element, dict[ET._Element, str]]
 
+
+def _sibling_components(parent: ET._Element) -> dict[ET._Element, str]:
+    counts: dict[str, int] = {}
+    components: dict[ET._Element, str] = {}
+    for child in parent:
+        name = storage_node_name(child)
+        ordinal = counts.get(name, 0)
+        counts[name] = ordinal + 1
+        components[child] = f"{name}[{ordinal}]"
+    return components
+
+
+def storage_semantic_path(
+    root: ET._Element,
+    element: ET._Element,
+    cache: SiblingComponents | None = None,
+) -> tuple[str, ...]:
+    """Return the exact document-order path used by storage leaf extraction.
+
+    Pass the same ``cache`` dict to every call on one unchanged tree to count
+    each parent's children once instead of once per child.
+    """
+
+    if cache is None:
+        cache = {}
     components: list[str] = []
     current = element
     while current is not root:
         parent = current.getparent()
         if parent is None:
             raise ValueError("storage element is not contained by the supplied fragment root")
-        name = storage_node_name(current)
-        ordinal = sum(1 for sibling in current.itersiblings(preceding=True) if storage_node_name(sibling) == name)
-        components.append(f"{name}[{ordinal}]")
+        siblings = cache.get(parent)
+        if siblings is None:
+            siblings = cache[parent] = _sibling_components(parent)
+        components.append(siblings[current])
         current = parent
     if not components:
         raise ValueError("the synthetic storage fragment root has no semantic path")

@@ -82,6 +82,7 @@ from cfxmark.xml_ns import (
     AC_URI,
     DEFAULT_COLOR_STYLE_RE,
     RI_URI,
+    SiblingComponents,
     ac_attr,
     collect_text_with_breaks,
     ns_of,
@@ -250,12 +251,29 @@ class ParserContext:
     warnings: list[str] = field(default_factory=list)
     losses: list[LocatedLoss] = field(default_factory=list)
     layout_depth: int = 0
+    #: The parser never changes ``root``, so sibling counts stay valid.
+    path_cache: SiblingComponents = field(default_factory=dict, repr=False)
+
+    def semantic_path(self, element: ET._Element) -> tuple[str, ...]:
+        return storage_semantic_path(self.root, element, self.path_cache)
+
+    #: How many entries of ``losses`` carry each path.
+    loss_path_counts: dict[tuple[str, ...], int] = field(default_factory=dict, repr=False)
 
     def add_loss(self, message: str, element: ET._Element) -> None:
         # Losses are occurrence records, not a set of message templates.
         # Typed migration approval is occurrence-scoped, so preserving every
         # append is required even when adjacent constructs emit identical text.
-        self.losses.append(LocatedLoss(message, storage_semantic_path(self.root, element)))
+        self.append_loss(LocatedLoss(message, self.semantic_path(element)))
+
+    def append_loss(self, loss: LocatedLoss) -> None:
+        self.losses.append(loss)
+        self.loss_path_counts[loss.semantic_path] = self.loss_path_counts.get(loss.semantic_path, 0) + 1
+
+    def truncate_losses(self, count: int) -> None:
+        for loss in self.losses[count:]:
+            self.loss_path_counts[loss.semantic_path] -= 1
+        del self.losses[count:]
 
 
 @dataclass(frozen=True)
@@ -326,9 +344,9 @@ def _summarize_inline_label(element: ET._Element) -> str:
 
 
 def _record_opaque_loss(element: ET._Element, ctx: ParserContext) -> None:
-    path = storage_semantic_path(ctx.root, element)
-    if not any(loss.semantic_path == path for loss in ctx.losses):
-        ctx.losses.append(LocatedLoss(_UNSUPPORTED_CONTENT_MESSAGE, path))
+    path = ctx.semantic_path(element)
+    if not ctx.loss_path_counts.get(path):
+        ctx.append_loss(LocatedLoss(_UNSUPPORTED_CONTENT_MESSAGE, path))
 
 
 def _make_inline_opaque(element: ET._Element, ctx: ParserContext) -> InlineOpaque:
@@ -338,7 +356,7 @@ def _make_inline_opaque(element: ET._Element, ctx: ParserContext) -> InlineOpaqu
         raw_xml=raw,
         opaque_id=opaque_id_for(raw),
         label=_summarize_inline_label(element),
-        source_path=storage_semantic_path(ctx.root, element),
+        source_path=ctx.semantic_path(element),
     )
 
 
@@ -803,7 +821,7 @@ def _parse_blocks(
         else:
             block = _parse_block(child, ctx)
             if block is not None:
-                blocks.append(replace(block, source_path=storage_semantic_path(ctx.root, child)))
+                blocks.append(replace(block, source_path=ctx.semantic_path(child)))
         if child.tail and child.tail.strip():
             blocks.append(Paragraph(children=(Text(content=child.tail),)))
 
@@ -835,7 +853,7 @@ def _parse_block(
             loss_count = len(ctx.losses)
             children = _parse_blocks(element, ctx)
             if any(isinstance(child, OpaqueBlock) for child in children):
-                del ctx.losses[loss_count:]
+                ctx.truncate_losses(loss_count)
                 return _as_opaque(element, ctx)
             return BlockQuote(children=children)
         if tag == "hr":
@@ -1447,7 +1465,7 @@ def _as_opaque(element: ET._Element, ctx: ParserContext) -> OpaqueBlock:
     return OpaqueBlock(
         raw_xml=raw,
         opaque_id=opaque_id_for(raw),
-        source_path=storage_semantic_path(ctx.root, element),
+        source_path=ctx.semantic_path(element),
     )
 
 

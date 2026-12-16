@@ -93,6 +93,20 @@ earlier that contains one of them needs a fresh pull before its next publish.
   an informational `conversion-note`, so rewording a message can no longer
   change its code or severity. Codes and severities emitted by the public
   conversion functions are unchanged.
+- Conversion time grows linearly with input size for the storage, Markdown
+  and Jira wiki shapes that used to take time growing with its square (runs
+  of sibling elements, inline comments and line breaks, many paragraphs or
+  directives, long lines of code spans, back-to-back tables, unclosed Jira
+  `{{`, `[`, `{panel:`, `{color:` and emphasis openers, and managed
+  conversion of pages with many paragraphs). Output is unchanged.
+- Markdown → storage, Markdown → Jira wiki and the managed API now refuse,
+  with `ParseError`, a paragraph, heading or table cell whose length times
+  its count of unescaped `]`, plus the square of its count of unescaped `*`
+  and `_`, exceeds `cfxmark.parsers.md.MAX_INLINE_RUN_WORK` (2**25; for
+  example a run of about 11,600 characters made only of `[a](`). The Markdown
+  parser cfxmark uses takes time that grows with the square of such a run.
+  Prose with ordinary links and emphasis, and text that a pull escaped, are
+  not affected.
 
 ### Security
 
@@ -113,7 +127,9 @@ Upgrading is recommended. This release hardens:
 - crafted storage, Markdown and Jira wiki input now fails with a cfxmark error
   instead of an uncaught Python exception;
 - the confinement of attachment paths to the folder they belong to;
-- the binding of diagnostic codes to their producers.
+- the binding of diagnostic codes to their producers;
+- conversion time on crafted input, which no longer grows with the square of
+  its size.
 
 ## [0.6.1] - 2026-08-02
 
