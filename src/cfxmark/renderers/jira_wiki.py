@@ -44,6 +44,7 @@ from cfxmark.ast import (
     is_safe_code_language,
 )
 from cfxmark.exceptions import ConversionError
+from cfxmark.presentation import is_safe_color
 
 _log = logging.getLogger("cfxmark.renderers.jira_wiki")
 
@@ -223,7 +224,11 @@ def _render_inline(nodes: tuple[InlineNode, ...], ctx: JiraWikiContext) -> str:
             buf.append("+" + _render_inline(n.children, ctx) + "+")
         elif isinstance(n, ColorSpan):
             inner = _render_inline(n.children, ctx)
-            buf.append(f"{{color:{n.color}}}{inner}{{color}}")
+            if is_safe_color(n.color):
+                buf.append(f"{{color:{n.color}}}{inner}{{color}}")
+            else:
+                ctx.warnings.append("color value is not one CSS color and was dropped")
+                buf.append(inner)
         elif isinstance(n, Citation):
             buf.append("??" + _render_inline(n.children, ctx) + "??")
         elif isinstance(n, InlineCode):

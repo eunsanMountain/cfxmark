@@ -86,6 +86,7 @@ from cfxmark.ast import (
     is_safe_code_language,
 )
 from cfxmark.exceptions import ParseError
+from cfxmark.presentation import is_safe_color
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -271,6 +272,9 @@ def _try_parse_inline_macro(text: str, start: int, ctx: _ParseContext) -> tuple[
     inner = text[open_end:close_idx]
     inner_nodes = _parse_inline(inner, ctx)
     color_value = m.group(2) or ""
+    if not is_safe_color(color_value):
+        ctx.warnings.append("color value is not one CSS color and was dropped")
+        return list(inner_nodes), close_idx + len(close_marker)
     color_node = ColorSpan(color=color_value, children=tuple(inner_nodes))
     return [color_node], close_idx + len(close_marker)
 

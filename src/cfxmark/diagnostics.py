@@ -179,6 +179,11 @@ _EXACT_MESSAGE_CODES: dict[str, tuple[str, DiagnosticCategory, DiagnosticSeverit
         "manual_replacement",
         "blocking",
     ),
+    "link or image URL scheme is not http, https or mailto and was removed": (
+        "url-scheme-disallowed",
+        "content_loss",
+        "blocking",
+    ),
     "unsupported Confluence content has no editable Markdown representation": (
         "unsupported-confluence-content",
         "manual_replacement",

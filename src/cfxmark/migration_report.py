@@ -89,6 +89,10 @@ _PRODUCER_EFFECTS: dict[str, MigrationEffect] = {
     # An empty paragraph carries no content, only vertical space. Naming the
     # loss is enough; blocking a page over it is the 0.3.0 mistake.
     "empty-paragraph-dropped": "removed",
+    # A link or image whose target scheme is not http, https or mailto (or
+    # relative). The target is removed and the visible text kept; naming the
+    # removal lets an author consent to publishing without it.
+    "url-scheme-disallowed": "removed",
     # A remote-only decoration/metadata attribute (li data-uuid, heading style,
     # table class, ...) has no Markdown projection. The drop is exact and
     # per-attribute, so a user can consent to it instead of failing closed.

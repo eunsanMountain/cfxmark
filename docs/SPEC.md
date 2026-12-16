@@ -88,8 +88,8 @@ opaque preservation as universal.
 | `*italic*` | `<em>...</em>` | Same fallback as `**bold**`. |
 | `` `code` `` | `<code>...</code>` | Backtick runs are doubled if the content contains a backtick. `\|` inside `<code>` collapses to `|` (GFM table-cell limitation). |
 | `~~struck~~` | `<del>...</del>` | GFM extension. |
-| `[text](url)` | `<a href="url">text</a>` | `title` is preserved and double-quotes inside it are backslash-escaped. |
-| `![alt](url)` | `<ac:image><ri:url ri:value="url"/></ac:image>` | External URL. |
+| `[text](url)` | `<a href="url">text</a>` | `title` is preserved and double-quotes inside it are backslash-escaped. The target must be relative or use `http`, `https` or `mailto`; any other target is removed (the text stays) with the blocking `url-scheme-disallowed` diagnostic, unless the managed base artifact already held that exact target. |
+| `![alt](url)` | `<ac:image><ri:url ri:value="url"/></ac:image>` | External URL. Same scheme rule as links; a disallowed image is removed. |
 | `![alt](path)` | `<ac:image><ri:attachment ri:filename="path"/></ac:image>` | Local file. Path also surfaces in `result.attachments`. Asset marker emitted (see Asset markers). |
 | `![alt](path#cfxmark:w=300,h=200)` | `<ac:image ac:width="300" ac:height="200">…</ac:image>` | Image dimensions encoded in the URL fragment for clean Markdown. |
 | `- item` (nested OK) | `<ul><li>...</li></ul>` | Bullet marker normalised to `-`. Singleton-paragraph `<li><p>X</p></li>` flattens to `<li>X</li>`. |

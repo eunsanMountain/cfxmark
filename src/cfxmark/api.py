@@ -37,7 +37,7 @@ from cfxmark.artifacts import (
     macro_identities,
     unrenderable_background_diagnostics,
 )
-from cfxmark.ast import Document, Image, InlineOpaque, Node, OpaqueBlock, Table, UnsupportedMarker
+from cfxmark.ast import Document, Image, InlineOpaque, Link, Node, OpaqueBlock, Table, UnsupportedMarker
 from cfxmark.diagnostics import (
     ConversionDiagnostic,
     DiagnosticLocation,
@@ -756,6 +756,18 @@ def _opaque_bodies(document: Document) -> frozenset[str]:
         if isinstance(node, (OpaqueBlock, InlineOpaque)):
             bodies.update((node.raw_xml, node.raw_xml.rstrip("\n")))
     return frozenset(bodies)
+
+
+def _document_urls(document: Document) -> frozenset[str]:
+    """Link and external image targets a parsed storage document already holds."""
+
+    urls: set[str] = set()
+    for node in _iter_nodes(document):
+        if isinstance(node, Link) and node.href_present:
+            urls.add(node.url)
+        elif isinstance(node, Image) and node.attachment_filename is None:
+            urls.add(node.src)
+    return frozenset(urls)
 
 
 def _lossless_opaque_paths(document: Document) -> frozenset[tuple[str, ...]]:
@@ -1906,12 +1918,15 @@ def _to_cfx_artifact_core(
     markdown_authoritative_tables: bool = False,
     trust_opaque: bool = False,
     opaque_allowlist: frozenset[str] = frozenset(),
+    url_allowlist: frozenset[str] = frozenset(),
 ) -> CfxArtifact:
     """Build one candidate without recursively invoking the ownership proof.
 
     Opaque XML in ``markdown`` is honoured only if ``base_artifact`` produced
     it, ``opaque_allowlist`` names it, or the remote splice wrote it from
     ``splice_source``; ``trust_opaque`` honours every well-formed block.
+    A link or image target outside the allowed schemes is kept only if
+    ``base_artifact`` or ``url_allowlist`` contains that exact target.
 
     ``operation_base`` overrides the base fed to the semantic-diff matcher only
     (nodes + source-map). When set, edit operations and their tombstones derive
@@ -1955,6 +1970,9 @@ def _to_cfx_artifact_core(
         else opaque_allowlist | (_opaque_bodies(base_artifact.document) if base_artifact is not None else frozenset())
     )
     semantic_base_nodes = base_artifact.semantic_nodes if base_artifact is not None else None
+    allowed_urls = url_allowlist | (
+        _document_urls(base_artifact.document) if base_artifact is not None else frozenset()
+    )
     remote_backed = bool(
         base_artifact is not None
         and (
@@ -2030,6 +2048,7 @@ def _to_cfx_artifact_core(
                     registry=registry,
                     passthrough_html_comment_prefixes=opts.passthrough_html_comment_prefixes,
                     trusted_opaque=base_trusted_opaque,
+                    allowed_urls=allowed_urls,
                 )
                 base_render_presentation = (
                     PresentationArtifact()
@@ -2099,6 +2118,7 @@ def _to_cfx_artifact_core(
         registry=registry,
         passthrough_html_comment_prefixes=opts.passthrough_html_comment_prefixes,
         trusted_opaque=trusted_opaque,
+        allowed_urls=allowed_urls,
     )
     presentation_artifact = (
         presentation

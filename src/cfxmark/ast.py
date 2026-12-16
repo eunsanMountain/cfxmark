@@ -280,6 +280,22 @@ def is_safe_code_language(language: str | None) -> bool:
     return language is None or _CODE_LANGUAGE_RE.fullmatch(language) is not None
 
 
+ALLOWED_URL_SCHEMES = frozenset({"http", "https", "mailto"})
+_URL_SCHEME_RE = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*):")
+
+
+def is_allowed_url(url: str) -> bool:
+    """Whether a link or image target is relative or uses an allowed scheme.
+
+    The scheme is read the way a browser reads it: surrounding control
+    characters and spaces are ignored and tabs and line breaks are removed.
+    """
+
+    cleaned = re.sub(r"[\t\n\r]", "", url).strip("".join(chr(code) for code in range(0x21)))
+    match = _URL_SCHEME_RE.match(cleaned)
+    return match is None or match.group(1).lower() in ALLOWED_URL_SCHEMES
+
+
 @dataclass(frozen=True)
 class BlockQuote(Node):
     """A block quote containing block children."""
@@ -501,6 +517,8 @@ AnyNode = Document | BlockNode | InlineNode
 
 
 __all__ = [
+    "ALLOWED_URL_SCHEMES",
+    "is_allowed_url",
     "is_safe_code_language",
     "Node",
     "Text",

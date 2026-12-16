@@ -68,6 +68,7 @@ from cfxmark.ast import (
     Text,
     Underline,
     UnsupportedMarker,
+    is_allowed_url,
     parse_mixed_list_marker,
 )
 from cfxmark.exceptions import ParseError
@@ -86,6 +87,7 @@ from cfxmark.opaque import (
     strip_header_notice,
     strip_payloads_section,
 )
+from cfxmark.presentation import is_safe_color
 
 # Enable inline HTML span parsing so our renderer can fall back to
 # ``<strong>``/``<em>``/``<code>`` tags when CJK adjacency breaks the
@@ -122,6 +124,7 @@ def _placeholder(kind: str, index: int) -> str:
 _PLACEHOLDER_RE = re.compile(r"^(CFXMARK_OPAQUE|CFXMARK_DIRECTIVE|CFXMARK_PASSTHROUGH)-(\d+)-CFXMARK$")
 
 UNTRUSTED_OPAQUE_MESSAGE = "opaque Confluence storage in Markdown is not trusted and was not converted"
+DISALLOWED_URL_MESSAGE = "link or image URL scheme is not http, https or mailto and was removed"
 
 
 # ---------------------------------------------------------------------------
@@ -583,11 +586,16 @@ class _MdConverter:
         self,
         pre: _PreprocessResult,
         registry: MacroRegistry,
+        allowed_urls: frozenset[str] = frozenset(),
     ) -> None:
         self.pre = pre
         self.registry = registry
+        self.allowed_urls = allowed_urls
         self.warnings: list[str] = []
         self._table_cell_depth = 0
+
+    def _url_allowed(self, url: str) -> bool:
+        return url in self.allowed_urls or is_allowed_url(url)
 
     # ---- block-level ------------------------------------------------------
 
@@ -1015,6 +1023,9 @@ class _MdConverter:
                 ]
                 # Unauthenticated / missing payload — fall through to a
                 # plain Link so the user's literal text is preserved.
+            if not self._url_allowed(target):
+                self.warnings.append(DISALLOWED_URL_MESSAGE)
+                return list(self._convert_inline_children(tok))
             return [
                 Link(
                     url=target,
@@ -1024,6 +1035,9 @@ class _MdConverter:
             ]
         if isinstance(tok, span_token.AutoLink):
             target = _restore_nbsp(tok.target)
+            if not self._url_allowed(target):
+                self.warnings.append(DISALLOWED_URL_MESSAGE)
+                return [Text(content=target)]
             return [
                 Link(
                     url=target,
@@ -1067,6 +1081,9 @@ class _MdConverter:
                 src, width, height, thumbnail, align = visible_src, None, None, False, None
             else:
                 src = placeholder_src
+            if asset_binding is None and not self._url_allowed(src):
+                self.warnings.append(DISALLOWED_URL_MESSAGE)
+                return []
             attachment_filename: str | None = None
             # If the image has an asset marker that was captured at preprocess
             # time, restore the original flat Confluence filename in a typed
@@ -1323,13 +1340,18 @@ def _extract_color_span(
     accept_data_attribute: bool = True,
 ) -> str | None:
     content = getattr(token, "content", "") or ""
+    value: str | None = None
     if accept_data_attribute:
         data_match = _DATA_COLOR_RE.search(content)
         if data_match:
-            return data_match.group(1)
-    pattern = _SPAN_BACKGROUND_RE if background else _SPAN_COLOR_RE
-    match = pattern.search(content)
-    return match.group(1).strip() if match else None
+            value = data_match.group(1)
+    if value is None:
+        pattern = _SPAN_BACKGROUND_RE if background else _SPAN_COLOR_RE
+        match = pattern.search(content)
+        value = match.group(1).strip() if match else None
+    # A value that is not one CSS color leaves the tag unrecognised, so it is
+    # dropped with a diagnostic instead of reaching a style attribute.
+    return value if value is not None and is_safe_color(value) else None
 
 
 def _extract_align_value(token: span_token.SpanToken) -> str | None:
@@ -1529,6 +1551,7 @@ def parse_md(
     passthrough_html_comment_prefixes: tuple[str, ...] = (),
     validate_asset_marker_sources: bool = True,
     trusted_opaque: frozenset[str] | None = None,
+    allowed_urls: frozenset[str] = frozenset(),
 ) -> tuple[Document, list[str]]:
     """Parse a Markdown string into a cfxmark AST.
 
@@ -1544,6 +1567,9 @@ def parse_md(
     :param trusted_opaque: opaque XML bodies to honour; any other opaque
         block or payload stays Markdown text and adds a warning. ``None``
         honours every well-formed block.
+    :param allowed_urls: exact link and image targets to keep even though
+        their scheme is not ``http``, ``https`` or ``mailto``. Any other
+        such target is removed and adds a warning.
     :returns: ``(document, warnings)`` tuple.
     """
 
@@ -1561,6 +1587,7 @@ def parse_md(
         converter = _MdConverter(
             pre=pre,
             registry=registry or default_registry,
+            allowed_urls=allowed_urls,
         )
         document = converter.convert_document(md_doc)
     except Exception as ex:  # pragma: no cover — defensive

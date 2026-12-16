@@ -47,6 +47,15 @@ earlier that contains one of them needs a fresh pull before its next publish.
   `h1.`…`h6.` or `bq.` are written as `h1\.`/`bq\.`; and `!` in text is
   escaped where it could open an image.
 
+- Markdown → storage: a link or image target that is not relative and not
+  `http`, `https` or `mailto` is removed (link text stays) with the new
+  blocking `url-scheme-disallowed` diagnostic (`removed` in a migration
+  report). The managed API keeps a target the base artifact already held
+  byte-for-byte, so pulled pages publish unchanged. An inline `<span>` or
+  `<mark>` whose color is not one CSS color value is dropped with
+  `html-tag-stripped`; a Jira `{color:...}` with such a value keeps its text
+  and warns.
+
 ### Security
 
 Upgrading is recommended. This release hardens:
@@ -59,7 +68,8 @@ Upgrading is recommended. This release hardens:
 - the escaping of storage values written into Markdown (code languages, macro
   parameters, inline labels, headings, colors, macro names), and the reading
   of backslash-escaped `` ` `` and `<!--` as text when locating cfxmark markers;
-- the escaping of Markdown text written into Jira wiki markup.
+- the escaping of Markdown text written into Jira wiki markup;
+- the URL schemes and color values that Markdown can write into storage.
 
 ## [0.6.1] - 2026-08-02
 

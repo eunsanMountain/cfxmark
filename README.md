@@ -642,6 +642,11 @@ cfxmark hardens its XML parser against XXE and billion-laughs attacks:
 - Opaque-block sentinels are SHA-256 verified — accidental sentinel
   syntax in user-typed Markdown does **not** become a real opaque
   block.
+- Markdown → storage keeps a link or image target only if it is relative
+  or uses `http`, `https` or `mailto` (or, in the managed API, the base
+  artifact already held that exact target). Any other target is removed
+  with a blocking `url-scheme-disallowed` diagnostic. A span color must
+  be one CSS color value.
 - Opaque XML is honoured only when it is trusted (see
   [Trusting opaque content](#trusting-opaque-content)); by default the
   string API honours none.

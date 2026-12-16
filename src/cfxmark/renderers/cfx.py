@@ -50,6 +50,7 @@ from cfxmark.ast import (
 )
 from cfxmark.exceptions import ConversionError
 from cfxmark.macros import MacroRegistry, default_registry
+from cfxmark.presentation import is_safe_color
 from cfxmark.storage_map import (
     OwnerToken,
     StorageExtraction,
@@ -200,6 +201,9 @@ def _render_inline(
             _render_inline(node.children, el, ctx)
             last_child = el
         elif isinstance(node, ColorSpan):
+            if not is_safe_color(_cfx_color_value(node.color, node.background)):
+                # Parsers keep such a value out of the AST.
+                raise ConversionError("span color is not one CSS color value")
             el = ctx.claim_element(ET.SubElement(parent, "span"), node)
             css_property = "background-color" if node.background else "color"
             el.set(
