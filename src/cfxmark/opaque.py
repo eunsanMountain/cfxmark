@@ -972,21 +972,31 @@ def parse_payloads(source: str) -> dict[str, str]:
     rejects unauthenticated block sentinels.
     """
 
+    return parse_payloads_with_rejections(source)[0]
+
+
+def parse_payloads_with_rejections(source: str) -> tuple[dict[str, str], int]:
+    """Like :func:`parse_payloads`, plus the number of entries it did not read.
+
+    An entry is not read when its id does not match its (decoded) body or
+    when it sits in any sidecar section after the first. The sidecar is
+    removed from the Markdown either way, so a caller that checks trust
+    reports these entries instead of losing them silently.
+    """
+
     out: dict[str, str] = {}
-    sections = _active_payload_sections(source)
-    if not sections:
-        return out
-    section = sections[0]
-    body = section.group("body")
-    for m in _PAYLOAD_ENTRY_RE.finditer(body):
-        opaque_id = m.group("id")
-        raw: str | None = m.group("body")
-        if m.group("encoding") is not None:
-            raw = _decode_body(m.group("body"))
-        if raw is None or opaque_id_for(raw) != opaque_id:
-            continue
-        out[opaque_id] = raw
-    return out
+    rejected = 0
+    for index, section in enumerate(_active_payload_sections(source)):
+        for m in _PAYLOAD_ENTRY_RE.finditer(section.group("body")):
+            opaque_id = m.group("id")
+            raw: str | None = m.group("body")
+            if m.group("encoding") is not None:
+                raw = _decode_body(m.group("body"))
+            if index > 0 or raw is None or opaque_id_for(raw) != opaque_id:
+                rejected += 1
+                continue
+            out[opaque_id] = raw
+    return out, rejected
 
 
 def strip_payloads_section(source: str) -> str:
@@ -1053,6 +1063,7 @@ __all__ = [
     "serialize_payloads",
     "serialize_asset_marker",
     "parse_payloads",
+    "parse_payloads_with_rejections",
     "strip_payloads_section",
     "strip_header_notice",
     "find_inline_opaque_refs",

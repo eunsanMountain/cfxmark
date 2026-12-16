@@ -333,8 +333,9 @@ for it:
 
 Opaque XML that is not honoured stays Markdown text, and each block or
 payload entry adds a blocking `opaque-content-untrusted` diagnostic, so
-`push_safe` is `False`. In a managed migration report that code is
-`fatal`. Pass `trust_opaque=True` to `to_cfx` or `to_cfx_artifact` to
+`push_safe` is `False`. A payload entry whose id does not match its body,
+or one in a second `cfxmark:payloads` section, is reported the same way.
+In a managed migration report that code is `fatal`. Pass `trust_opaque=True` to `to_cfx` or `to_cfx_artifact` to
 honour every well-formed block as before; do this only for Markdown
 your own code produced from storage you trust:
 

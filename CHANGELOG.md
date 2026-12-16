@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `False`; the code is `fatal` in a migration report). Pass the new
   keyword-only `trust_opaque=True` to restore the previous rule for Markdown
   your own code produced. Managed round trips of pulled pages need no change.
+  A payload sidecar entry whose id does not match its body, or any entry in a
+  `cfxmark:payloads` section after the first, is never read; it used to be
+  removed with its sidecar without notice and now adds the same blocking
+  diagnostic (unless `trust_opaque=True`).
 
 ### Changed
 

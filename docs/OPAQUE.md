@@ -101,7 +101,10 @@ only when its XML is trusted:
 A block or payload entry that is not honoured stays Markdown text. Each
 one adds a blocking `opaque-content-untrusted` diagnostic, so
 `push_safe` is `False`; in a managed migration report the code is
-`fatal`.
+`fatal`. When trust is checked (without `trust_opaque=True`), a payload
+entry whose id does not match its body, or any entry in a
+`cfxmark:payloads` section after the first, is reported the same way
+instead of being dropped with its sidecar.
 
 ### `ac:macro-id` preservation
 
@@ -181,7 +184,7 @@ md → cfx:
   Strip cfxmark:payloads sidecar
   For each [label](cfx:op-XXXX) link:
     Look up payload by ID
-    Verify SHA-256 (else: treat as plain link)
+    Verify SHA-256 (else: treat as plain link; reported unless trust_opaque=True)
     Check trust (else: plain link + opaque-content-untrusted)
     Materialize raw XML in place of the link
 ```

@@ -204,6 +204,74 @@ def test_managed_candidate_refuses_payload_the_base_did_not_produce(profile: str
     assert len(_untrusted(candidate.diagnostics)) == 1
 
 
+def _second_sidecar(body: str, ident: str) -> str:
+    return f"\n\n<!-- cfxmark:payloads -->\n<!-- {ident}\n{body}\n-->\n<!-- /cfxmark:payloads -->\n"
+
+
+def _wrong_id_entry(markdown: str, body: str, ident: str) -> str:
+    assert markdown.count("<!-- cfxmark:payloads -->") == 1
+    return markdown.replace("<!-- cfxmark:payloads -->", f"<!-- cfxmark:payloads -->\n<!-- {ident}\n{body}\n-->")
+
+
+_WRONG_ID = "op-00000000"
+_PAYLOAD_EDITS = {
+    "second-sidecar": lambda markdown: (
+        f"more [x]{{cfx:{opaque_id_for(FOREIGN_INLINE)}}} end\n\n"
+        + markdown
+        + _second_sidecar(FOREIGN_INLINE, opaque_id_for(FOREIGN_INLINE))
+    ),
+    "id-not-of-body": lambda markdown: (
+        f"more [x]{{cfx:{_WRONG_ID}}} end\n\n" + _wrong_id_entry(markdown, FOREIGN_INLINE, _WRONG_ID)
+    ),
+}
+
+
+@pytest.mark.parametrize("profile", ["legacy", "editable"])
+@pytest.mark.parametrize("strip", [False, True])
+@pytest.mark.parametrize("edit", sorted(_PAYLOAD_EDITS))
+def test_managed_candidate_reports_every_payload_entry_it_does_not_honour(profile: str, strip: bool, edit: str) -> None:
+    """A sidecar entry is never dropped silently: it is reported like an untrusted block."""
+
+    storage = PULLED_INLINE
+    options = cfxmark.ConversionOptions(profile=profile)  # type: ignore[arg-type]
+    pulled = cfxmark.to_md_artifact(storage, options=options)
+    base = dataclasses.replace(pulled, protected_regions=(), remote_subtrees=()) if strip else pulled
+
+    candidate = cfxmark.to_cfx_artifact(
+        _PAYLOAD_EDITS[edit](base.markdown),
+        presentation=base.presentation,
+        base_artifact=base,
+        splice_source=storage,
+        options=options,
+    )
+
+    assert _live_macros(candidate.xhtml, "widget-y") == 0
+    assert candidate.push_safe is False
+    assert len(_untrusted(candidate.diagnostics)) == 1
+    assert ("opaque-content-untrusted", "fatal") in {
+        (occurrence.code, occurrence.effect) for occurrence in candidate.migration_report.occurrences
+    }
+    with pytest.raises(cfxmark.CfxmarkError):
+        cfxmark.validate_managed_cfx_artifact(candidate, source_storage=storage, options=options)
+
+
+@pytest.mark.parametrize("trust_opaque", [False, True])
+def test_string_api_payload_entries_outside_the_rule(trust_opaque: bool) -> None:
+    """Without trust every unhonoured entry is reported; the opt-in keeps the previous silent rule."""
+
+    ident = opaque_id_for(FOREIGN_INLINE)
+    wrong_id = _sidecar_markdown(ident=_WRONG_ID)
+    second = f"a [x]{{cfx:{ident}}} b\n\n<!-- cfxmark:payloads -->\n<!-- /cfxmark:payloads -->" + _second_sidecar(
+        FOREIGN_INLINE, ident
+    )
+
+    for markdown in (wrong_id, second):
+        result = cfxmark.to_cfx(markdown, trust_opaque=trust_opaque)
+
+        assert _live_macros(result.xhtml or "", "widget-y") == 0
+        assert len(_untrusted(result.diagnostics)) == (0 if trust_opaque else 1)
+
+
 @pytest.mark.parametrize("profile", ["legacy", "editable"])
 @pytest.mark.parametrize("strip", [False, True])
 @pytest.mark.parametrize("storage", ["<p>x</p>" + PULLED_BLOCK, PULLED_INLINE])

@@ -85,7 +85,7 @@ from cfxmark.opaque import (
     AssetMarkerBinding,
     bind_inline_opaque_refs,
     find_opaque_blocks,
-    parse_payloads,
+    parse_payloads_with_rejections,
     strip_asset_markers,
     strip_header_notice,
     strip_payloads_section,
@@ -415,9 +415,10 @@ def _preprocess(
     )
     # 2. Extract the inline-opaque payload sidecar (and remove it from
     #    the body so mistletoe never sees it as ordinary content).
-    inline_payloads = parse_payloads(source)
+    inline_payloads, rejected_payloads = parse_payloads_with_rejections(source)
     untrusted_warnings: list[str] = []
     if trusted_opaque is not None:
+        untrusted_warnings.extend([UNTRUSTED_OPAQUE_MESSAGE] * rejected_payloads)
         for opaque_id, raw_xml in tuple(inline_payloads.items()):
             if raw_xml not in trusted_opaque:
                 del inline_payloads[opaque_id]
