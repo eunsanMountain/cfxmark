@@ -24,7 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Upgrading is recommended. This release hardens:
 
-- the trust rule for opaque blocks and payload sidecars (see Breaking).
+- the trust rule for opaque blocks and payload sidecars (see Breaking);
+- the framing of opaque blocks and payload sidecar entries: XML whose text
+  contains a fence line, `-->` or a `cfxmark:` control comment is now written
+  base64-encoded (`encoding="base64"` on a block, `base64` after a payload id).
+  Files written by earlier versions still parse.
 
 ## [0.6.1] - 2026-08-02
 

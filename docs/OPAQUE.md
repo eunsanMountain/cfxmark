@@ -42,6 +42,12 @@ know not to delete them.
   display as a code block in any Markdown renderer (GitHub, GitLab,
   Obsidian, VS Code) so a human reader sees an unmistakable
   "don't touch this" pattern.
+* XML whose text contains a fence line (three or more backticks or
+  tildes) or a `<!-- cfxmark:` / `<!-- /cfxmark:` comment is written
+  base64-encoded, with `encoding="base64"` on the start sentinel:
+  `<!-- cfxmark:opaque id="op-…" encoding="base64" -->`. The id is still
+  the fingerprint of the decoded XML. Such text could otherwise close
+  the block early and turn the rest of the XML into Markdown.
 * The fence info string is `cfx-storage`. Any other info string
   produces an ordinary code block. A user cannot accidentally create
   a fake opaque block by typing ` ```cfx-storage ` because the
@@ -157,6 +163,9 @@ ID:
   * Anything else → `cfx:<localname>`
 * The `op-XXXXXXXX` ID is the same SHA-256 prefix scheme as block
   opaque, so the same anti-injection guarantees apply.
+* A payload whose XML contains `-->` or a `cfxmark:` control comment is
+  written base64-encoded, marked by `base64` after the id
+  (`<!-- op-4fab0f8d base64`), so its text cannot end the comment.
 * The sidecar block sits at the very bottom of the file so the body
   of the document stays clean. Multiple inline references with the
   same payload share a single sidecar entry.

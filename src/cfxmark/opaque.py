@@ -61,7 +61,7 @@ INLINE_OPAQUE_SCHEME = "cfx:"
 
 
 _OPAQUE_BLOCK_RE = re.compile(
-    r'<!--\s*cfxmark:opaque\s+id="(?P<id>[a-zA-Z0-9_-]+)"\s*-->'
+    r'<!--\s*cfxmark:opaque\s+id="(?P<id>[a-zA-Z0-9_-]+)"(?:\s+encoding="(?P<encoding>base64)")?\s*-->'
     r"\s*\n"
     r"```" + re.escape(OPAQUE_FENCE_INFO) + r"\s*\n"
     r"(?P<body>.*?)"
@@ -155,14 +155,48 @@ def opaque_id_for(raw_xml: str) -> str:
 # ---------------------------------------------------------------------------
 
 
+_CONTROL_COMMENT_RE = re.compile(r"<!--\s*/?cfxmark:", re.IGNORECASE)
+
+
+def _block_body_needs_encoding(body: str) -> bool:
+    """Whether XML text could close or forge the frame of an opaque block."""
+
+    if _CONTROL_COMMENT_RE.search(body) is not None:
+        return True
+    return any(_FENCE_LINE_RE.match(line[_container_content_start(line) :]) for line in body.split("\n"))
+
+
+def _encode_body(raw_xml: str) -> str:
+    return base64.b64encode(raw_xml.encode("utf-8")).decode("ascii")
+
+
+def _decode_body(encoded: str) -> str | None:
+    """Decode a canonical base64 body, or ``None`` if it is not one."""
+
+    try:
+        decoded = base64.b64decode(encoded, validate=True).decode("utf-8")
+    except (binascii.Error, UnicodeDecodeError):
+        return None
+    return decoded if _encode_body(decoded) == encoded else None
+
+
 def serialize_opaque(raw_xml: str, opaque_id: str | None = None) -> str:
     """Render an opaque block as its markdown representation.
 
     The resulting string is surrounded by blank lines so it sits cleanly
     in a paragraph sequence. The caller is responsible for joining.
+
+    XML that contains a fence line or a ``cfxmark:`` control comment is
+    written base64-encoded (``encoding="base64"``) so its text can never end
+    the block early or add Markdown structure after it.
     """
 
     ident = opaque_id or opaque_id_for(raw_xml)
+    if _block_body_needs_encoding(raw_xml):
+        return (
+            f'<!-- cfxmark:opaque id="{ident}" encoding="base64" -->\n'
+            f"```{OPAQUE_FENCE_INFO}\n{_encode_body(raw_xml)}\n```\n{OPAQUE_END}"
+        )
     body = raw_xml.rstrip("\n")
     return f'<!-- cfxmark:opaque id="{ident}" -->\n```{OPAQUE_FENCE_INFO}\n{body}\n```\n{OPAQUE_END}'
 
@@ -183,13 +217,15 @@ class OpaqueMatch:
 
 
 def find_opaque_blocks(source: str) -> list[OpaqueMatch]:
-    """Locate every opaque block in a Markdown source string.
+    """Locate every well-formed opaque block in a Markdown source string.
 
-    A sentinel is only honoured if its ``id`` matches the SHA-256 prefix
-    derived from the body — see :func:`opaque_id_for`. This makes it
-    practically impossible for a user to type a real-looking opaque
+    A sentinel is only returned if its ``id`` matches the SHA-256 prefix
+    derived from the (decoded) body — see :func:`opaque_id_for`. This makes
+    it practically impossible for a user to type a real-looking opaque
     block by accident: the body would have to hash to the exact id
-    they typed, which collides with probability 2⁻³².
+    they typed, which collides with probability 2⁻³². The check proves
+    integrity only; whether a block is honoured is the parser's decision
+    (see ``trusted_opaque`` in :func:`cfxmark.parsers.md.parse_md`).
 
     Returned matches are in document order. Callers may use the
     ``start`` / ``end`` offsets to split the source and interleave
@@ -205,9 +241,11 @@ def find_opaque_blocks(source: str) -> list[OpaqueMatch]:
             or _inside_ranges(m.start(), raw_html_ranges)
         ):
             continue
-        body = m.group("body")
+        body: str | None = m.group("body")
+        if m.group("encoding") is not None:
+            body = _decode_body(m.group("body"))
         claimed_id = m.group("id")
-        if opaque_id_for(body) != claimed_id:
+        if body is None or opaque_id_for(body) != claimed_id:
             # Sentinel didn't authenticate — leave the region as plain
             # Markdown so the user's literal text round-trips intact.
             continue
@@ -862,7 +900,7 @@ PAYLOADS_BEGIN = "<!-- cfxmark:payloads -->"
 PAYLOADS_END = "<!-- /cfxmark:payloads -->"
 
 _PAYLOAD_ENTRY_RE = re.compile(
-    r"<!--\s*(?P<id>op-[a-f0-9]+)\s*\n(?P<body>.*?)\n-->",
+    r"<!--\s*(?P<id>op-[a-f0-9]+)(?:[ \t]+(?P<encoding>base64))?\s*\n(?P<body>.*?)\n-->",
     re.DOTALL,
 )
 _PAYLOADS_SECTION_RE = re.compile(
@@ -888,14 +926,19 @@ def serialize_payloads(payloads: dict[str, str]) -> str:
     """Render the trailing ``cfxmark:payloads`` sidecar section.
 
     ``payloads`` is a mapping from opaque-id to raw XML body. The
-    section is empty (returns "") if there are no payloads.
+    section is empty (returns "") if there are no payloads. A body that
+    contains ``-->`` or a ``cfxmark:`` control comment is written
+    base64-encoded (``<!-- op-... base64``) so it cannot end its comment.
     """
 
     if not payloads:
         return ""
     parts = [PAYLOADS_BEGIN]
     for opaque_id, body in payloads.items():
-        parts.append(f"<!-- {opaque_id}\n{body}\n-->")
+        if "-->" in body or _CONTROL_COMMENT_RE.search(body) is not None:
+            parts.append(f"<!-- {opaque_id} base64\n{_encode_body(body)}\n-->")
+        else:
+            parts.append(f"<!-- {opaque_id}\n{body}\n-->")
     parts.append(PAYLOADS_END)
     return "\n".join(parts)
 
@@ -916,8 +959,10 @@ def parse_payloads(source: str) -> dict[str, str]:
     body = section.group("body")
     for m in _PAYLOAD_ENTRY_RE.finditer(body):
         opaque_id = m.group("id")
-        raw = m.group("body")
-        if opaque_id_for(raw) != opaque_id:
+        raw: str | None = m.group("body")
+        if m.group("encoding") is not None:
+            raw = _decode_body(m.group("body"))
+        if raw is None or opaque_id_for(raw) != opaque_id:
             continue
         out[opaque_id] = raw
     return out
