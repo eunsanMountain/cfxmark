@@ -689,6 +689,13 @@ def _find_code_span_end(text: str, start: int, run_end: int, *, search_end: int 
         close = after
 
 
+def _backslash_escaped(text: str, offset: int) -> bool:
+    backslashes = 0
+    while offset - backslashes > 0 and text[offset - backslashes - 1] == "\\":
+        backslashes += 1
+    return backslashes % 2 == 1
+
+
 def _markdown_context_ranges(
     text: str,
 ) -> tuple[tuple[tuple[int, int], ...], tuple[tuple[int, int], ...], tuple[tuple[int, int], ...]]:
@@ -756,6 +763,10 @@ def _markdown_context_ranges(
             cursor = end
             continue
         start = min(starts)
+        if _backslash_escaped(text, start):
+            # ``\``` and ``\<!--`` are literal text, not a code span or comment.
+            cursor = start + 1
+            continue
         if start == comment:
             close = text.find("-->", start + 4)
             comment_end = len(text) if close < 0 else close + 3
@@ -785,8 +796,18 @@ def _markdown_code_ranges(text: str) -> tuple[tuple[int, int], ...]:
 # ---------------------------------------------------------------------------
 
 
-_INLINE_LINK_RE = re.compile(r"\[(?P<label>[^\]]*)\]\((?P<target>cfx:(?P<id>op-[a-f0-9]+))\)")
-_INLINE_MANAGED_RE = re.compile(r"\[(?P<label>[^\]]*)\](?P<target>\{cfx:(?P<id>op-[a-f0-9]+)\})")
+_INLINE_LINK_RE = re.compile(r"\[(?P<label>(?:\\.|[^\]\\])*)\]\((?P<target>cfx:(?P<id>op-[a-f0-9]+))\)")
+_INLINE_MANAGED_RE = re.compile(r"\[(?P<label>(?:\\.|[^\]\\])*)\](?P<target>\{cfx:(?P<id>op-[a-f0-9]+)\})")
+_LABEL_LINE_BREAK_RE = re.compile(r"\s*[\r\n]+\s*")
+
+
+def _escape_label(label: str) -> str:
+    """Write a cosmetic label as one line of inert Markdown link text."""
+
+    flat = _LABEL_LINE_BREAK_RE.sub(" ", label)
+    return "".join("\\" + character if character in "\\[]`<>&" else character for character in flat)
+
+
 _INLINE_OPAQUE_PLACEHOLDER_PREFIX = "cfxmark-inline-opaque-"
 
 
@@ -798,7 +819,7 @@ def serialize_inline_opaque(label: str, opaque_id: str) -> str:
     in the document's ``cfxmark:payloads`` sidecar section.
     """
 
-    return f"[{label}](cfx:{opaque_id})"
+    return f"[{_escape_label(label)}](cfx:{opaque_id})"
 
 
 def serialize_managed_inline_opaque(label: str, opaque_id: str) -> str:
@@ -809,7 +830,7 @@ def serialize_managed_inline_opaque(label: str, opaque_id: str) -> str:
     as prose lets ordinary text on that line remain editable.
     """
 
-    return f"[{label}]{{cfx:{opaque_id}}}"
+    return f"[{_escape_label(label)}]{{cfx:{opaque_id}}}"
 
 
 @dataclass(frozen=True)

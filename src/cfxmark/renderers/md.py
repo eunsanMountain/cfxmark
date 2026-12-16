@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, fields, replace
 from typing import Literal
 
 from cfxmark.ast import (
@@ -65,6 +65,7 @@ from cfxmark.ast import (
     Text,
     Underline,
     UnsupportedMarker,
+    is_safe_code_language,
     mixed_list_marker,
 )
 from cfxmark.colors import coarse_color
@@ -81,6 +82,7 @@ from cfxmark.opaque import (
     serialize_opaque,
     serialize_payloads,
 )
+from cfxmark.presentation import is_safe_color
 from cfxmark.protected import protected_projection
 from cfxmark.table_grid import TableGridError, bounded_table_grid_layout
 
@@ -389,7 +391,8 @@ def _render_inline_node(
         return inner if opts.profile == "readable" else f"<ins>{inner}</ins>"
     if isinstance(node, ColorSpan):
         inner = _render_inline_text(node.children, opts=opts, table_cell=table_cell)
-        if opts.profile == "readable":
+        if opts.profile == "readable" or not is_safe_color(node.color):
+            # Parsers keep an unsafe color out of the AST; never write one.
             return inner
         if opts.profile == "editable":
             color = coarse_color(node.color)
@@ -425,7 +428,7 @@ def _render_inline_node(
     if isinstance(node, Image):
         return _render_inline_image(node, opts)
     if isinstance(node, InlineDirectiveMacro):
-        params = " ".join(f'{key}="{_escape_attr(value)}"' for key, value in node.parameters)
+        params = " ".join(f'{key}="{_escape_param(value)}"' for key, value in node.parameters)
         suffix = f" {params}" if params else ""
         return f"{{{{{node.name}{suffix}}}}}"
     if isinstance(node, UnsupportedMarker):
@@ -603,10 +606,27 @@ def _escape_paragraph_lines(text: str) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _single_line_code(nodes: tuple[InlineNode, ...]) -> tuple[InlineNode, ...]:
+    """Fold line breaks in inline code to spaces, as a Markdown code span reads them."""
+
+    out: list[InlineNode] = []
+    for node in nodes:
+        if isinstance(node, InlineCode):
+            node = replace(node, content=re.sub(r"\r\n?|\n", " ", node.content))
+        elif any(item.name == "children" for item in fields(node)):
+            children: tuple[InlineNode, ...] = getattr(node, "children")  # noqa: B009
+            node = replace(node, children=_single_line_code(children))  # type: ignore[arg-type]
+        out.append(node)
+    return tuple(out)
+
+
 def _render_block(block: BlockNode, opts: MarkdownRenderOptions) -> str:
     if isinstance(block, Heading):
         level = max(1, min(6, block.level))
-        body = _render_inline_text(block.children, opts=opts).strip(" \t\r\n")
+        body = _render_inline_text(_single_line_code(block.children), opts=opts).strip(" \t\r\n")
+        # An ATX heading ends at the line end. A line break in heading text is
+        # written as a character reference so the rest stays heading text.
+        body = body.replace("\r", "&#13;").replace("\n", "&#10;")
         return "#" * level + " " + _protect_boundary_nbsp(body)
     if isinstance(block, Paragraph):
         if block.bare_empty and len(block.children) == 1 and isinstance(block.children[0], HardBreak):
@@ -618,7 +638,8 @@ def _render_block(block: BlockNode, opts: MarkdownRenderOptions) -> str:
             body += f"{{cfxalign={block.align}}}" if block.align == "left" else f"<!-- cfxmark:align={block.align} -->"
         return body
     if isinstance(block, CodeBlock):
-        language = block.language or ""
+        # Parsers keep an unsafe language out of the AST; never write one.
+        language = block.language if is_safe_code_language(block.language) and block.language else ""
         fence = opts.code_fence
         body = block.content
         # Ensure the content does not contain the fence sequence.
@@ -879,9 +900,18 @@ def _opaque_macro_name(raw_xml: str) -> str | None:
     return match.group(1) if match else None
 
 
+_MARKER_TOKEN_RE = re.compile(r"[A-Za-z0-9_-]+")
+
+
 def _render_unsupported_marker(node: UnsupportedMarker) -> str:
-    macro = f' macro="{_escape_attr(node.macro)}"' if node.macro else ""
-    occurrence = f' occurrence="{_escape_attr(node.occurrence_id)}"' if node.occurrence_id else ""
+    # The marker is an HTML comment an agent reads; only a plain identifier
+    # may appear in it, so no remote text can end the comment or pose as prose.
+    macro = f' macro="{node.macro}"' if node.macro and _MARKER_TOKEN_RE.fullmatch(node.macro) else ""
+    occurrence = (
+        f' occurrence="{node.occurrence_id}"'
+        if node.occurrence_id and _MARKER_TOKEN_RE.fullmatch(node.occurrence_id)
+        else ""
+    )
     return f"<!-- cfxmark:unsupported kind={node.kind}{macro}{occurrence} push-safe=false -->"
 
 
@@ -939,7 +969,7 @@ def _render_directive(node: DirectiveMacro, opts: MarkdownRenderOptions) -> str:
 
     head = f"::: {node.name}"
     if node.parameters:
-        params = " ".join(f'{k}="{_escape_attr(v)}"' for k, v in node.parameters)
+        params = " ".join(f'{k}="{_escape_param(v)}"' for k, v in node.parameters)
         head = f"{head} {params}"
     if node.body is None:
         return f"{head}\n:::"
@@ -949,6 +979,15 @@ def _render_directive(node: DirectiveMacro, opts: MarkdownRenderOptions) -> str:
 
 def _escape_attr(value: str) -> str:
     return value.replace("\\", "\\\\").replace('"', '\\"')
+
+
+_PARAM_ESCAPES = {"\\": "\\\\", '"': '\\"', "\n": "\\n", "\r": "\\r"}
+
+
+def _escape_param(value: str) -> str:
+    """Quote a macro parameter value so it stays on its directive line."""
+
+    return "".join(_PARAM_ESCAPES.get(character, character) for character in value)
 
 
 # ---------------------------------------------------------------------------

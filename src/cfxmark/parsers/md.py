@@ -348,11 +348,14 @@ def _has_ambiguous_table_code_pipe(source: str) -> bool:
     return any(_line_has_ambiguous_code_pipe(lines[index]) for index in table_rows)
 
 
+_PARAM_UNESCAPES = {'"': '"', "\\": "\\", "n": "\n", "r": "\r"}
+_PARAM_ESCAPE_RE = re.compile(r'\\(["\\nr])')
+
+
 def _parse_directive_params(rest: str) -> tuple[tuple[str, str], ...]:
     params: list[tuple[str, str]] = []
     for m in _DIRECTIVE_PARAM_RE.finditer(rest):
-        value = m.group("value")
-        value = value.replace('\\"', '"').replace("\\\\", "\\")
+        value = _PARAM_ESCAPE_RE.sub(lambda escape: _PARAM_UNESCAPES[escape.group(1)], m.group("value"))
         params.append((m.group("key"), value))
     return tuple(params)
 

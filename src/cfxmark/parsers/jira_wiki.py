@@ -83,6 +83,7 @@ from cfxmark.ast import (
     TableRow,
     Text,
     Underline,
+    is_safe_code_language,
 )
 from cfxmark.exceptions import ParseError
 
@@ -827,6 +828,9 @@ def _consume_paired_macro(
 
     if name in ("code", "noformat"):
         language = _code_language_from_params(params) if name == "code" else None
+        if not is_safe_code_language(language):
+            ctx.warnings.append("code block language is not a plain identifier and was dropped")
+            language = None
         return CodeBlock(content=body_text, language=language), close_line + 1
 
     if name == "quote":

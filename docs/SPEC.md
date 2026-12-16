@@ -82,7 +82,7 @@ opaque preservation as universal.
 
 | Markdown | Confluence storage | Notes |
 |---|---|---|
-| `# Title` … `###### Title` | `<h1>...</h1>` … `<h6>...</h6>` | Six levels. Setext headings normalised to ATX. Headings containing `<br/>` split into heading + paragraph. |
+| `# Title` … `###### Title` | `<h1>...</h1>` … `<h6>...</h6>` | Six levels. Setext headings normalised to ATX. Headings containing `<br/>` split into heading + paragraph. A line break in heading text is written as `&#10;` so the heading stays on one line. |
 | Plain paragraph | `<p>...</p>` | Empty paragraphs dropped on both sides. |
 | `**bold**` | `<strong>...</strong>` | Falls back to inline `<strong>` HTML when CJK adjacency would break the CommonMark boundary rule. |
 | `*italic*` | `<em>...</em>` | Same fallback as `**bold**`. |
@@ -97,7 +97,7 @@ opaque preservation as universal.
 | `> quote` | `<blockquote><p>...</p></blockquote>` | Multi-line quotes supported. |
 | `---` | `<hr/>` | |
 | `\| a \| b \|` table | `<table><thead><tr>...</tr></thead><tbody>...</tbody></table>` | Simple GFM tables — see "Tables" below for `colspan` / `rowspan` and multi-paragraph cells. |
-| ` ```lang\n…\n``` ` | `<ac:structured-macro ac:name="code">…<ac:plain-text-body>` CDATA `</ac:plain-text-body></ac:structured-macro>` | The HTML form `<pre><code>...</code></pre>` is canonicalized to the macro form. Cosmetic params (`linenumbers`, `theme`, …) are stripped. |
+| ` ```lang\n…\n``` ` | `<ac:structured-macro ac:name="code">…<ac:plain-text-body>` CDATA `</ac:plain-text-body></ac:structured-macro>` | The HTML form `<pre><code>...</code></pre>` is canonicalized to the macro form. Cosmetic params (`linenumbers`, `theme`, …) are stripped. A code language outside `[A-Za-z0-9_+.#-]` cannot be a fence info string: from storage the block is preserved as opaque, from Jira wiki the language is dropped with a warning. |
 | HTML entities (`&amp;` `&lt;` `&gt;` `&quot;` `&nbsp;` …) | Same / Unicode | Entities outside the XML-safe set are decoded to Unicode before parsing. CDATA contents are exempted. |
 | `<br/>` (HTML) | `<br/>` | Inside paragraphs and table cells. Lone `<br/>` inside an empty cell is canonicalized away. |
 
@@ -148,6 +148,12 @@ fenced div:
 | `jira` | `::: jira` | Empty body. Parameters carry `key`, `jqlQuery`, `server`, etc. |
 | `expand` | `::: expand title="…"` | Collapsible panel with rich-text body. |
 | `toc` | `::: toc maxLevel="2"` | Empty body. Renders as Confluence's table-of-contents macro. |
+
+Parameter values are double-quoted. Inside a value, `\\`, `\"`, `\n`
+and `\r` stand for a backslash, a double quote, a line feed and a
+carriage return, so a value never spans lines. Any other backslash is
+literal. The same rule applies to inline macros such as
+`{{jira key="…"}}`.
 
 The default registry lives in `cfxmark.macros.builtins`. Custom
 macros are added via `MacroRegistry.register(handler)`.

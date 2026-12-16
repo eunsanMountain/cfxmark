@@ -159,6 +159,30 @@ def parse_color(value: str) -> tuple[str, str, ColorValueKind, str | None]:
     raise ValueError("unsupported color grammar")
 
 
+_CSS_COLOR_FUNCTION_RE = re.compile(r"^(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\([0-9A-Za-z.,%/\s+-]*\)$", re.IGNORECASE)
+_UNSAFE_COLOR_CHARACTERS = frozenset("\"'<>&;:\\{}`\r\n")
+
+
+def is_safe_color(value: str) -> bool:
+    """Whether a color value can be written into a style attribute or Markdown.
+
+    A value is safe when it is one CSS color (hex, ``rgb()``-family function,
+    design token or keyword) and holds no character that could end the
+    attribute, start another declaration or form Markdown or HTML markup.
+    """
+
+    exact = value.strip()
+    if not exact or any(character in _UNSAFE_COLOR_CHARACTERS for character in exact):
+        return False
+    if _CSS_COLOR_FUNCTION_RE.fullmatch(exact):
+        return True
+    try:
+        parse_color(exact)
+    except ValueError:
+        return False
+    return True
+
+
 def _css_background(style: str) -> str | None:
     values: list[str] = []
     for declaration in style.split(";"):
@@ -649,6 +673,7 @@ def apply_presentation(document: Document, artifact: PresentationArtifact) -> tu
 
 
 __all__ = [
+    "is_safe_color",
     "ColorCapability",
     "ColorCapabilityMatrix",
     "DEFAULT_COLOR_CAPABILITIES",

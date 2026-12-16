@@ -63,12 +63,18 @@ from cfxmark.ast import (
     TableRow,
     Text,
     Underline,
+    is_safe_code_language,
 )
 from cfxmark.colors import coarse_color
 from cfxmark.exceptions import ParseError
 from cfxmark.macros import MacroRegistry, default_registry
 from cfxmark.opaque import opaque_id_for
-from cfxmark.presentation import DEFAULT_COLOR_CAPABILITIES, ColorCapabilityMatrix, parse_cell_background
+from cfxmark.presentation import (
+    DEFAULT_COLOR_CAPABILITIES,
+    ColorCapabilityMatrix,
+    is_safe_color,
+    parse_cell_background,
+)
 from cfxmark.storage_normalize import continues_plain_style_run
 from cfxmark.table_grid import MAX_TABLE_SPAN, TableGridError, TableGridOverlap, bounded_table_grid_layout
 from cfxmark.xml_ns import (
@@ -641,7 +647,9 @@ def _parse_html_inline(
         style = element.get("style") or ""
         background_match = re.search(r"background-color:\s*([^;\"']+)", style)
         color_match = re.search(r"(?<!-)color:\s*([^;\"']+)", style)
-        if background_match or color_match:
+        if (background_match or color_match) and all(
+            is_safe_color(match.group(1)) for match in (background_match, color_match) if match is not None
+        ):
             children = _parse_inline(element, ctx)
             if color_match:
                 color = color_match.group(1).strip()
@@ -1054,6 +1062,8 @@ def _parse_pre(element: ET._Element, ctx: ParserContext) -> BlockNode | None:
     m = re.match(r"^language-(.*)$", code_class)
     if m:
         language = m.group(1)
+    if not is_safe_code_language(language):
+        return _as_opaque(element, ctx)
     return CodeBlock(content=text, language=language)
 
 
@@ -1334,7 +1344,7 @@ def _parse_structured_macro(
 ) -> BlockNode:
     name = element.get(ac_attr("name")) or ""
     if name == "code":
-        return _parse_code_macro(element)
+        return _parse_code_macro(element, ctx)
 
     handler = ctx.registry.get_by_cfx_name(name)
     if handler is not None:
@@ -1354,7 +1364,7 @@ def _parse_structured_macro(
     return _as_opaque(element, ctx)
 
 
-def _parse_code_macro(element: ET._Element) -> CodeBlock:
+def _parse_code_macro(element: ET._Element, ctx: ParserContext) -> CodeBlock | OpaqueBlock:
     language: str | None = None
     body_text = ""
     for child in element:
@@ -1367,6 +1377,10 @@ def _parse_code_macro(element: ET._Element) -> CodeBlock:
             body_text = child.text or ""
     if language == "none":
         language = None
+    if not is_safe_code_language(language):
+        # A language Markdown cannot carry as a fence info string keeps the
+        # exact storage instead.
+        return _as_opaque(element, ctx)
     return CodeBlock(
         content=body_text,
         language=language,

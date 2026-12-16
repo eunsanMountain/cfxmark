@@ -20,6 +20,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   keyword-only `trust_opaque=True` to restore the previous rule for Markdown
   your own code produced. Managed round trips of pulled pages need no change.
 
+### Changed
+
+Markdown output changes only for the constructs below; a managed file pulled
+earlier that contains one of them needs a fresh pull before its next publish.
+
+- A code block whose language is not a plain identifier (`[A-Za-z0-9_+.#-]`)
+  is preserved as opaque storage instead of a fence; from Jira wiki the
+  language is dropped with a warning.
+- Directive and inline macro parameter values write a line break as `\n` (and
+  `\r`); the parser reads `\n`, `\r`, `\"` and `\\` back.
+- A line break in heading text is written as `&#10;`.
+- Inline opaque labels are written on one line with `\`, `[`, `]`, `` ` ``,
+  `<`, `>` and `&` backslash-escaped.
+- A span color that is not one CSS color value is no longer written into
+  Markdown; the span is stripped with the blocking `html-tag-stripped`
+  diagnostic.
+- The `cfxmark:unsupported` marker names a macro only when the name is a plain
+  identifier (`[A-Za-z0-9_-]`).
+
 ### Security
 
 Upgrading is recommended. This release hardens:
@@ -28,7 +47,10 @@ Upgrading is recommended. This release hardens:
 - the framing of opaque blocks and payload sidecar entries: XML whose text
   contains a fence line, `-->` or a `cfxmark:` control comment is now written
   base64-encoded (`encoding="base64"` on a block, `base64` after a payload id).
-  Files written by earlier versions still parse.
+  Files written by earlier versions still parse;
+- the escaping of storage values written into Markdown (code languages, macro
+  parameters, inline labels, headings, colors, macro names), and the reading
+  of backslash-escaped `` ` `` and `<!--` as text when locating cfxmark markers.
 
 ## [0.6.1] - 2026-08-02
 

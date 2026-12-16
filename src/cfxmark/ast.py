@@ -13,6 +13,7 @@ callers to pass lists for ergonomics.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Literal
@@ -266,6 +267,19 @@ class CodeBlock(Node):
     macro_schema_version: str | None = None
 
 
+_CODE_LANGUAGE_RE = re.compile(r"[A-Za-z0-9_+.#-]*")
+
+
+def is_safe_code_language(language: str | None) -> bool:
+    """Whether a code language can be written as a Markdown fence info string.
+
+    Anything outside ``[A-Za-z0-9_+.#-]`` (whitespace, backticks, braces, line
+    breaks) could change how the fence or the text after it is read.
+    """
+
+    return language is None or _CODE_LANGUAGE_RE.fullmatch(language) is not None
+
+
 @dataclass(frozen=True)
 class BlockQuote(Node):
     """A block quote containing block children."""
@@ -487,6 +501,7 @@ AnyNode = Document | BlockNode | InlineNode
 
 
 __all__ = [
+    "is_safe_code_language",
     "Node",
     "Text",
     "SoftBreak",
