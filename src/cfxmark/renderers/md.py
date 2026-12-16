@@ -136,7 +136,12 @@ def _escape_text(text: str) -> str:
             out.append("\\" + ch)
         else:
             out.append(ch)
-    return "".join(out)
+    # ``{{`` and ``{cfxalign=`` are cfxmark syntax (inline macro, alignment).
+    # In text the brace is written as a character reference.
+    return _CFXMARK_BRACE_RE.sub("&#123;", "".join(out))
+
+
+_CFXMARK_BRACE_RE = re.compile(r"\{(?=\{|cfxalign=)", re.IGNORECASE)
 
 
 def _render_inline_text(
@@ -577,6 +582,11 @@ def _escape_paragraph_start(text: str) -> str:
         return "&#9;" + text[1:]
     if text.startswith("    "):
         return "&#32;" + text[1:]
+    if re.match(r"^\s*:::", text):
+        # A directive fence (``::: name`` / ``:::``) is recognised after any
+        # leading whitespace.
+        colon = text.index(":")
+        return text[:colon] + "\\" + text[colon:]
     if re.match(r"^ {0,3}\.(?:\s|$)", text):
         dot = text.index(".")
         return text[:dot] + "\\" + text[dot:]

@@ -55,6 +55,11 @@ earlier that contains one of them needs a fresh pull before its next publish.
   `<mark>` whose color is not one CSS color value is dropped with
   `html-tag-stripped`; a Jira `{color:...}` with such a value keeps its text
   and warns.
+- Text that spells cfxmark Markdown syntax stays text: `{{` and `{cfxalign=`
+  in text are written with `&#123;`, and a text line starting with `:::` is
+  written as `\:::`.
+- HTML5 entity names whose expansion contains `<`, `>`, `&`, `"` or `'`
+  (`&LT;`, `&QUOT;`, `&nvlt;`, …) are read as that text, never as markup.
 
 ### Security
 
@@ -69,7 +74,9 @@ Upgrading is recommended. This release hardens:
   parameters, inline labels, headings, colors, macro names), and the reading
   of backslash-escaped `` ` `` and `<!--` as text when locating cfxmark markers;
 - the escaping of Markdown text written into Jira wiki markup;
-- the URL schemes and color values that Markdown can write into storage.
+- the URL schemes and color values that Markdown can write into storage;
+- the reading of storage text that spells cfxmark syntax or uses entity
+  names for markup characters.
 
 ## [0.6.1] - 2026-08-02
 

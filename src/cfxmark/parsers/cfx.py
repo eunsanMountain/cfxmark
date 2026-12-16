@@ -148,7 +148,11 @@ def _decode_html_entities(source: str) -> str:
         if name in _XML_SAFE_ENTITIES:
             return m.group(0)
         decoded = html.unescape(f"&{name};")
-        return decoded if decoded != f"&{name};" else m.group(0)
+        if decoded == f"&{name};":
+            return m.group(0)
+        # Names such as ``&LT;`` or ``&QUOT;`` expand to markup characters.
+        # They stand for text, so they must not become tags or attributes.
+        return html.escape(decoded, quote=True).replace("&#x27;", "&apos;")
 
     parts = _CDATA_SPLIT_RE.split(source)
     return "".join(part if part.startswith("<![CDATA[") else _HTML_ENTITY_RE.sub(repl, part) for part in parts)

@@ -98,7 +98,7 @@ opaque preservation as universal.
 | `---` | `<hr/>` | |
 | `\| a \| b \|` table | `<table><thead><tr>...</tr></thead><tbody>...</tbody></table>` | Simple GFM tables — see "Tables" below for `colspan` / `rowspan` and multi-paragraph cells. |
 | ` ```lang\n…\n``` ` | `<ac:structured-macro ac:name="code">…<ac:plain-text-body>` CDATA `</ac:plain-text-body></ac:structured-macro>` | The HTML form `<pre><code>...</code></pre>` is canonicalized to the macro form. Cosmetic params (`linenumbers`, `theme`, …) are stripped. A code language outside `[A-Za-z0-9_+.#-]` cannot be a fence info string: from storage the block is preserved as opaque, from Jira wiki the language is dropped with a warning. |
-| HTML entities (`&amp;` `&lt;` `&gt;` `&quot;` `&nbsp;` …) | Same / Unicode | Entities outside the XML-safe set are decoded to Unicode before parsing. CDATA contents are exempted. |
+| HTML entities (`&amp;` `&lt;` `&gt;` `&quot;` `&nbsp;` …) | Same / Unicode | Entities outside the XML-safe set are decoded to Unicode before parsing. CDATA contents are exempted. A name that expands to `<`, `>`, `&`, `"` or `'` (such as `&LT;`) is read as that text, not as markup. |
 | `<br/>` (HTML) | `<br/>` | Inside paragraphs and table cells. Lone `<br/>` inside an empty cell is canonicalized away. |
 
 ### Tables in detail
