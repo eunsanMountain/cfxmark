@@ -172,6 +172,13 @@ _EXACT_MESSAGE_CODES: dict[str, tuple[str, DiagnosticCategory, DiagnosticSeverit
     "table cell background value is invalid": ("table-cell-background-invalid", "presentation_loss", "blocking"),
     "table cell background sources conflict": ("table-cell-background-conflict", "presentation_loss", "blocking"),
     "semantic mapping is ambiguous": ("semantic-mapping-ambiguous", "structural_loss", "blocking"),
+    # A well-formed opaque block or payload whose XML the caller did not vouch
+    # for. It is kept as Markdown text; publishing it needs a decision.
+    "opaque Confluence storage in Markdown is not trusted and was not converted": (
+        "opaque-content-untrusted",
+        "manual_replacement",
+        "blocking",
+    ),
     "unsupported Confluence content has no editable Markdown representation": (
         "unsupported-confluence-content",
         "manual_replacement",

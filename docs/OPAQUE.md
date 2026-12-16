@@ -74,6 +74,29 @@ This guarantees:
   whole point of the marker is that the body is XML that the user
   should not be touching.
 
+The fingerprint proves that a block is intact. It does not prove where
+the block came from: anyone can compute it for XML of their choice.
+
+### Trust
+
+Since 0.7.0 a well-formed block (or payload sidecar entry) is honoured
+only when its XML is trusted:
+
+* **Managed API.** `to_cfx_artifact(markdown, base_artifact=pulled, ...)`
+  trusts exactly the opaque XML that the base artifact parsed from
+  storage (and the XML the remote splice writes from `splice_source`).
+  A block that `pulled` did not produce is not honoured, even if its id
+  is correct.
+* **String API and bare artifacts.** `to_cfx(markdown)` and
+  `to_cfx_artifact(markdown)` without `base_artifact` trust none.
+* **Opt-in.** `trust_opaque=True` (keyword-only, on both functions)
+  honours every well-formed block, which was the rule before 0.7.0.
+
+A block or payload entry that is not honoured stays Markdown text. Each
+one adds a blocking `opaque-content-untrusted` diagnostic, so
+`push_safe` is `False`; in a managed migration report the code is
+`fatal`.
+
 ### `ac:macro-id` preservation
 
 Confluence's storage format identifies each macro instance with an
@@ -89,7 +112,7 @@ preserving. After:
 
 ```python
 md   = cfxmark.to_md(cfx).markdown
-back = cfxmark.to_cfx(md).xhtml
+back = cfxmark.to_cfx(md, trust_opaque=True).xhtml
 ```
 
 `back` and `cfx` are equal modulo cfxmark's canonicalization, and
@@ -150,6 +173,7 @@ md → cfx:
   For each [label](cfx:op-XXXX) link:
     Look up payload by ID
     Verify SHA-256 (else: treat as plain link)
+    Check trust (else: plain link + opaque-content-untrusted)
     Materialize raw XML in place of the link
 ```
 

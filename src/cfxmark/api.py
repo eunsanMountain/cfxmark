@@ -748,6 +748,16 @@ def _iter_nodes(value: object) -> tuple[Node, ...]:
     return tuple(found)
 
 
+def _opaque_bodies(document: Document) -> frozenset[str]:
+    """Opaque XML bodies a parsed storage document produced, as Markdown carries them."""
+
+    bodies: set[str] = set()
+    for node in _iter_nodes(document):
+        if isinstance(node, (OpaqueBlock, InlineOpaque)):
+            bodies.update((node.raw_xml, node.raw_xml.rstrip("\n")))
+    return frozenset(bodies)
+
+
 def _lossless_opaque_paths(document: Document) -> frozenset[tuple[str, ...]]:
     """Return the deliberately narrow opaque nodes carried by managed Markdown.
 
@@ -1340,6 +1350,7 @@ def to_cfx(
     *,
     options: ConversionOptions | None = None,
     macros: MacroRegistry | None = None,
+    trust_opaque: bool = False,
 ) -> ConversionResult:
     """Convert Markdown to Confluence Storage Format XHTML.
 
@@ -1352,6 +1363,13 @@ def to_cfx(
         XHTML has no Markdown style choices to make.
     :param macros: Macro registry to use. Defaults to
         :data:`cfxmark.macros.default_registry`.
+    :param trust_opaque: Honour opaque blocks (``cfxmark:opaque``) and
+        payload sidecar entries whose id matches their body. Off by
+        default: the id is a content hash anyone can compute, so it does
+        not prove the XML came from a pull. Each such block is then kept
+        as Markdown text with a blocking ``opaque-content-untrusted``
+        diagnostic. Turn it on only for Markdown you produced yourself;
+        prefer :func:`to_cfx_artifact` with ``base_artifact``.
     :returns: A :class:`ConversionResult` with ``xhtml``,
         ``attachments``, ``warnings`` and ``document`` populated.
     """
@@ -1363,6 +1381,7 @@ def to_cfx(
         markdown,
         registry=registry,
         passthrough_html_comment_prefixes=opts.passthrough_html_comment_prefixes,
+        trusted_opaque=None if trust_opaque else frozenset(),
     )
     xhtml, native_attachments, render_warnings = render_cfx(
         document,
@@ -1885,8 +1904,14 @@ def _to_cfx_artifact_core(
     macros: MacroRegistry | None = None,
     operation_base: tuple[tuple[SemanticNode, ...], tuple[SourceMapEntry, ...]] | None = None,
     markdown_authoritative_tables: bool = False,
+    trust_opaque: bool = False,
+    opaque_allowlist: frozenset[str] = frozenset(),
 ) -> CfxArtifact:
     """Build one candidate without recursively invoking the ownership proof.
+
+    Opaque XML in ``markdown`` is honoured only if ``base_artifact`` produced
+    it, ``opaque_allowlist`` names it, or the remote splice wrote it from
+    ``splice_source``; ``trust_opaque`` honours every well-formed block.
 
     ``operation_base`` overrides the base fed to the semantic-diff matcher only
     (nodes + source-map). When set, edit operations and their tombstones derive
@@ -1924,6 +1949,11 @@ def _to_cfx_artifact_core(
     unspliced_subtrees: tuple[str, ...] = ()
     preserved_subtree_proofs: tuple[RemoteSubtreeProof, ...] = ()
     splice_source_matches = True
+    trusted_opaque: frozenset[str] | None = (
+        None
+        if trust_opaque
+        else opaque_allowlist | (_opaque_bodies(base_artifact.document) if base_artifact is not None else frozenset())
+    )
     semantic_base_nodes = base_artifact.semantic_nodes if base_artifact is not None else None
     remote_backed = bool(
         base_artifact is not None
@@ -1952,6 +1982,7 @@ def _to_cfx_artifact_core(
                 protected_region_changes,
                 task_status_changes,
                 protected_region_expectations,
+                spliced_opaque,
             ) = prepare_splice_markdown(
                 markdown,
                 base_markdown=base_artifact.markdown,
@@ -1959,6 +1990,8 @@ def _to_cfx_artifact_core(
                 fresh_source=splice_source,
                 regions=base_artifact.protected_regions,
             )
+            if trusted_opaque is not None:
+                trusted_opaque |= spliced_opaque
         elif not splice_source_matches:
             diagnostics.append(
                 make_diagnostic(
@@ -1972,6 +2005,7 @@ def _to_cfx_artifact_core(
         if splice_source_matches and base_artifact.remote_subtrees and not protected_region_changes:
             base_transient_markdown = base_artifact.markdown
             base_region_changes: tuple[ProtectedRegionChange, ...] = ()
+            base_trusted_opaque = trusted_opaque
             if base_artifact.protected_regions:
                 assert splice_source is not None
                 (
@@ -1980,6 +2014,7 @@ def _to_cfx_artifact_core(
                     base_region_changes,
                     _base_task_changes,
                     _base_expectations,
+                    base_spliced_opaque,
                 ) = prepare_splice_markdown(
                     base_artifact.markdown,
                     base_markdown=base_artifact.markdown,
@@ -1987,11 +2022,14 @@ def _to_cfx_artifact_core(
                     fresh_source=splice_source,
                     regions=base_artifact.protected_regions,
                 )
+                if base_trusted_opaque is not None:
+                    base_trusted_opaque = base_trusted_opaque | base_spliced_opaque
             if not base_region_changes:
                 base_transient_document, _base_parse_warnings = parse_md(
                     base_transient_markdown,
                     registry=registry,
                     passthrough_html_comment_prefixes=opts.passthrough_html_comment_prefixes,
+                    trusted_opaque=base_trusted_opaque,
                 )
                 base_render_presentation = (
                     PresentationArtifact()
@@ -2060,6 +2098,7 @@ def _to_cfx_artifact_core(
         transient_markdown,
         registry=registry,
         passthrough_html_comment_prefixes=opts.passthrough_html_comment_prefixes,
+        trusted_opaque=trusted_opaque,
     )
     presentation_artifact = (
         presentation
@@ -2402,6 +2441,7 @@ def to_cfx_artifact(
     splice_source: str | None = None,
     options: ConversionOptions | None = None,
     macros: MacroRegistry | None = None,
+    trust_opaque: bool = False,
     _skip_markdown_authoritative_tables: bool = False,
 ) -> CfxArtifact:
     """Convert managed Markdown and attach a source-bound ownership proof.
@@ -2409,6 +2449,13 @@ def to_cfx_artifact(
     The core renderer is called independently for M0 and M1.  This avoids a
     recursion guard entirely: nested baseline construction cannot leak state to
     another invocation or thread.
+
+    Opaque blocks and payload sidecar entries are honoured only when
+    ``base_artifact`` produced exactly that XML (or the remote splice wrote it
+    from ``splice_source``). Without a base artifact none is honoured. Any
+    other one stays Markdown text with a blocking
+    ``opaque-content-untrusted`` diagnostic. ``trust_opaque=True`` restores
+    the pre-0.7 rule (any block whose id matches its body).
     """
 
     opts = options or DEFAULT_OPTIONS
@@ -2432,6 +2479,7 @@ def to_cfx_artifact(
         options=opts,
         macros=registry,
         markdown_authoritative_tables=markdown_authoritative_tables,
+        trust_opaque=trust_opaque,
     )
     if effective_base is None or splice_source is None:
         return candidate
@@ -2444,6 +2492,7 @@ def to_cfx_artifact(
         options=opts,
         macros=registry,
         markdown_authoritative_tables=markdown_authoritative_tables,
+        trust_opaque=trust_opaque,
     )
     # Derive the user edit operations against the C0 baseline so their tombstones
     # cover leaves the S0->C0 round-trip introduced (empty-paragraph <br>, code
@@ -2466,6 +2515,7 @@ def to_cfx_artifact(
             macros=registry,
             operation_base=(baseline.semantic_nodes, baseline.source_map_entries) if use_c0_ops else None,
             markdown_authoritative_tables=markdown_authoritative_tables,
+            trust_opaque=trust_opaque,
         )
     proof_candidate = _with_operation_layer(candidate, operation_candidate, c0_bound=use_c0_ops)
     supplemental_diagnostics = collateral_diagnostics(splice_source, baseline.xhtml)

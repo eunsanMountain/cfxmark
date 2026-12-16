@@ -223,7 +223,7 @@ def test_nbsp_does_not_invalidate_authenticated_opaque_payload() -> None:
     storage = "<custom-block><p>\u00a0value\u00a0</p></custom-block>"
 
     markdown = cfxmark.to_md(storage).markdown or ""
-    restored = cfxmark.to_cfx(markdown).xhtml or ""
+    restored = cfxmark.to_cfx(markdown, trust_opaque=True).xhtml or ""
 
     assert cfxmark.canonicalize_cfx(restored) == cfxmark.canonicalize_cfx(storage)
 

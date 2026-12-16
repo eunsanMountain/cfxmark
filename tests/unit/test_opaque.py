@@ -29,7 +29,7 @@ def test_unknown_macro_preserves_macro_id() -> None:
     )
     md = cfxmark.to_md(cfx).markdown
     assert "abc-123-uuid" in md  # Preserved verbatim through opaque block
-    back = cfxmark.to_cfx(md).xhtml
+    back = cfxmark.to_cfx(md, trust_opaque=True).xhtml
     assert "abc-123-uuid" in back  # Round-trips back to CFX intact
 
 
@@ -43,7 +43,7 @@ def test_round_trip_through_opaque_is_byte_stable() -> None:
     canonical_orig = cfxmark.canonicalize_cfx(cfx)
 
     md_result = cfxmark.to_md(cfx)
-    cfx_result = cfxmark.to_cfx(md_result.markdown)
+    cfx_result = cfxmark.to_cfx(md_result.markdown, trust_opaque=True)
     canonical_after = cfxmark.canonicalize_cfx(cfx_result.xhtml)
 
     assert canonical_orig == canonical_after

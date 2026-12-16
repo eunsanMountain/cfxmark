@@ -79,7 +79,7 @@ def test_artifact_attachment_merge_uses_actual_native_remote_identity() -> None:
     )
 
     for label, markdown, options, expected in cases:
-        candidate = cfxmark.to_cfx_artifact(markdown, options=options)
+        candidate = cfxmark.to_cfx_artifact(markdown, options=options, trust_opaque=True)
         assert candidate.push_safe is True, label
         assert candidate.attachments == expected, label
 
@@ -646,7 +646,7 @@ def test_literal_comment_opener_in_code_does_not_disable_later_active_control(
         mode="sidecar",
         asset_dir=tmp_path / "assets",
     )
-    candidate = cfxmark.to_cfx_artifact(markdown)
+    candidate = cfxmark.to_cfx_artifact(markdown, trust_opaque=True)
 
     assert fetched == ["active.png"]
     assert (tmp_path / "assets" / "active.png").read_bytes() == PNG_BYTES
@@ -672,7 +672,7 @@ def test_invalid_backtick_fence_info_does_not_disable_later_active_control(tmp_p
         mode="sidecar",
         asset_dir=tmp_path / "assets",
     )
-    candidate = cfxmark.to_cfx_artifact(markdown)
+    candidate = cfxmark.to_cfx_artifact(markdown, trust_opaque=True)
 
     assert fetched == ["active.png"]
     assert (tmp_path / "assets" / "active.png").read_bytes() == PNG_BYTES
@@ -693,7 +693,7 @@ def test_invalid_fence_run_with_inline_closer_preserves_literal_opaque_ref(tmp_p
         mode="sidecar",
         asset_dir=tmp_path / "assets",
     )
-    candidate = cfxmark.to_cfx_artifact(markdown)
+    candidate = cfxmark.to_cfx_artifact(markdown, trust_opaque=True)
 
     assert fetched == []
     assert not (tmp_path / "assets").exists()
@@ -714,7 +714,7 @@ def test_invalid_fence_does_not_consume_immediate_canonical_opaque_block(tmp_pat
         mode="sidecar",
         asset_dir=tmp_path / "assets",
     )
-    candidate = cfxmark.to_cfx_artifact(markdown)
+    candidate = cfxmark.to_cfx_artifact(markdown, trust_opaque=True)
 
     assert fetched == ["active.png"]
     assert (tmp_path / "assets" / "active.png").read_bytes() == PNG_BYTES
@@ -737,7 +737,7 @@ def test_invalid_fence_does_not_consume_inline_ref_in_interrupting_block(tmp_pat
         mode="sidecar",
         asset_dir=tmp_path / "assets",
     )
-    candidate = cfxmark.to_cfx_artifact(markdown)
+    candidate = cfxmark.to_cfx_artifact(markdown, trust_opaque=True)
 
     assert fetched == ["active.png"]
     assert (tmp_path / "assets" / "active.png").read_bytes() == PNG_BYTES
@@ -759,7 +759,7 @@ def test_invalid_fence_does_not_consume_inline_ref_after_setext_h1(tmp_path: Pat
         mode="sidecar",
         asset_dir=tmp_path / "assets",
     )
-    candidate = cfxmark.to_cfx_artifact(markdown)
+    candidate = cfxmark.to_cfx_artifact(markdown, trust_opaque=True)
 
     assert fetched == ["active.png"]
     assert (tmp_path / "assets" / "active.png").read_bytes() == PNG_BYTES
@@ -817,7 +817,7 @@ def test_literal_backtick_does_not_disable_later_active_control(
         mode="sidecar",
         asset_dir=tmp_path / "assets",
     )
-    candidate = cfxmark.to_cfx_artifact(markdown)
+    candidate = cfxmark.to_cfx_artifact(markdown, trust_opaque=True)
 
     assert fetched == ["active.png"]
     assert 'ri:filename="active.png"' in candidate.xhtml
@@ -928,7 +928,7 @@ def test_inline_ref_after_inline_html_comment_remains_active(tmp_path: Path) -> 
         mode="sidecar",
         asset_dir=tmp_path / "assets",
     )
-    candidate = cfxmark.to_cfx_artifact(markdown)
+    candidate = cfxmark.to_cfx_artifact(markdown, trust_opaque=True)
 
     assert fetched == ["active.png"]
     assert (tmp_path / "assets" / "active.png").read_bytes() == PNG_BYTES
@@ -995,7 +995,7 @@ def test_attachments_enumerates_opaque_references() -> None:
     md_result = cfxmark.to_md(xhtml)
     assert md_result.attachments == ("grade1.png", "opaque.png")
 
-    cfx_result = cfxmark.to_cfx(md_result.markdown)
+    cfx_result = cfxmark.to_cfx(md_result.markdown, trust_opaque=True)
     assert set(cfx_result.attachments) == {"grade1.png", "opaque.png"}
 
 

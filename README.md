@@ -290,7 +290,9 @@ file:
 The SHA-256 fingerprint means a user who **types** that exact link
 syntax in their own Markdown is not silently re-interpreted as an
 opaque payload — the verification fails and the region falls back to
-ordinary text.
+ordinary text. The fingerprint is not a signature, though: anyone can
+compute it. See [Trusting opaque content](#trusting-opaque-content)
+for which payloads a conversion actually honours.
 
 ### Block opaque blocks
 
@@ -314,6 +316,32 @@ touch" signal for human readers. The Markdown parser detects the
 sentinels first and round-trips the contents byte-for-byte, including
 the original `ac:macro-id` UUID that Confluence uses to identify
 macro instances.
+
+### Trusting opaque content
+
+An opaque block or payload whose id matches its body is well formed,
+but that only proves the XML is intact, not that it came from a pull.
+Since 0.7.0 a conversion honours such XML only when the caller vouches
+for it:
+
+- `to_cfx_artifact(markdown, base_artifact=pulled, splice_source=storage)`
+  honours exactly the opaque XML that `pulled` (a `to_md_artifact`
+  result) produced. Pulled macros round-trip byte-for-byte with no
+  extra argument.
+- `to_cfx(markdown)` and `to_cfx_artifact(markdown)` without a base
+  artifact honour none.
+
+Opaque XML that is not honoured stays Markdown text, and each block or
+payload entry adds a blocking `opaque-content-untrusted` diagnostic, so
+`push_safe` is `False`. In a managed migration report that code is
+`fatal`. Pass `trust_opaque=True` to `to_cfx` or `to_cfx_artifact` to
+honour every well-formed block as before; do this only for Markdown
+your own code produced from storage you trust:
+
+```python
+md = cfxmark.to_md(storage).markdown
+xhtml = cfxmark.to_cfx(md, trust_opaque=True).xhtml
+```
 
 ### Header notice
 
@@ -614,6 +642,9 @@ cfxmark hardens its XML parser against XXE and billion-laughs attacks:
 - Opaque-block sentinels are SHA-256 verified — accidental sentinel
   syntax in user-typed Markdown does **not** become a real opaque
   block.
+- Opaque XML is honoured only when it is trusted (see
+  [Trusting opaque content](#trusting-opaque-content)); by default the
+  string API honours none.
 
 If you find a security issue, please open a GitHub issue.
 

@@ -121,6 +121,8 @@ def _placeholder(kind: str, index: int) -> str:
 
 _PLACEHOLDER_RE = re.compile(r"^(CFXMARK_OPAQUE|CFXMARK_DIRECTIVE|CFXMARK_PASSTHROUGH)-(\d+)-CFXMARK$")
 
+UNTRUSTED_OPAQUE_MESSAGE = "opaque Confluence storage in Markdown is not trusted and was not converted"
+
 
 # ---------------------------------------------------------------------------
 # Pre-processing: opaque and directive extraction
@@ -148,6 +150,7 @@ class _PreprocessResult:
     passthroughs: list[str] = field(default_factory=list)
     inline_opaque_bindings: dict[str, tuple[str, str]] = field(default_factory=dict)
     asset_src_map: dict[str, AssetMarkerBinding] = field(default_factory=dict)
+    warnings: list[str] = field(default_factory=list)
 
 
 _DIRECTIVE_OPEN_RE = re.compile(r"^:::\s+(?P<name>[a-zA-Z][a-zA-Z0-9_-]*)(?P<rest>.*)$")
@@ -374,8 +377,15 @@ def _preprocess(
     passthrough_html_comment_prefixes: tuple[str, ...] = (),
     *,
     validate_asset_marker_sources: bool = True,
+    trusted_opaque: frozenset[str] | None = None,
 ) -> _PreprocessResult:
-    """Strip opaque blocks and directive fences, substituting placeholders."""
+    """Strip opaque blocks and directive fences, substituting placeholders.
+
+    ``trusted_opaque`` is the set of opaque XML bodies the caller vouches for.
+    A well-formed block or payload whose body is not in the set is left as
+    ordinary Markdown and reported once. ``None`` honours every well-formed
+    block (internal callers that never publish the result).
+    """
 
     # 1. Strip the cfxmark header notice if present.
     source = strip_header_notice(source)
@@ -390,6 +400,12 @@ def _preprocess(
     # 2. Extract the inline-opaque payload sidecar (and remove it from
     #    the body so mistletoe never sees it as ordinary content).
     inline_payloads = parse_payloads(source)
+    untrusted_warnings: list[str] = []
+    if trusted_opaque is not None:
+        for opaque_id, raw_xml in tuple(inline_payloads.items()):
+            if raw_xml not in trusted_opaque:
+                del inline_payloads[opaque_id]
+                untrusted_warnings.append(UNTRUSTED_OPAQUE_MESSAGE)
     source = strip_payloads_section(source)
     source, inline_opaque_bindings = bind_inline_opaque_refs(source, inline_payloads)
     # 3. Bind each asset marker to a unique parser-only image placeholder.
@@ -408,15 +424,20 @@ def _preprocess(
         source="",
         inline_opaque_bindings=inline_opaque_bindings,
         asset_src_map=asset_src_map,
+        warnings=untrusted_warnings,
     )
 
-    # --- Opaque blocks first: extracted and authenticated by
-    # ``find_opaque_blocks``, which only honours sentinels whose id
-    # matches the SHA-256 of the body. Any unauthenticated sentinel
-    # is left in place to round-trip as ordinary Markdown text.
+    # --- Opaque blocks first: ``find_opaque_blocks`` returns well-formed
+    # sentinels whose id matches the SHA-256 of the body. That hash only
+    # proves the block is intact, not where it came from, so a block is
+    # honoured only if its body is trusted. Any other sentinel is left in
+    # place to round-trip as ordinary Markdown text.
     opaque_parts: list[str] = []
     cursor = 0
     for match in find_opaque_blocks(source):
+        if trusted_opaque is not None and match.raw_xml not in trusted_opaque:
+            result.warnings.append(UNTRUSTED_OPAQUE_MESSAGE)
+            continue
         opaque_parts.append(source[cursor : match.start])
         idx = len(result.opaques)
         result.opaques.append(_OpaqueCapture(opaque_id=match.opaque_id, raw_xml=match.raw_xml))
@@ -1504,6 +1525,7 @@ def parse_md(
     registry: MacroRegistry | None = None,
     passthrough_html_comment_prefixes: tuple[str, ...] = (),
     validate_asset_marker_sources: bool = True,
+    trusted_opaque: frozenset[str] | None = None,
 ) -> tuple[Document, list[str]]:
     """Parse a Markdown string into a cfxmark AST.
 
@@ -1516,6 +1538,9 @@ def parse_md(
         are preserved across round-trip as
         :class:`cfxmark.ast.PassthroughComment` nodes instead of being
         dropped with a warning.
+    :param trusted_opaque: opaque XML bodies to honour; any other opaque
+        block or payload stays Markdown text and adds a warning. ``None``
+        honours every well-formed block.
     :returns: ``(document, warnings)`` tuple.
     """
 
@@ -1526,6 +1551,7 @@ def parse_md(
         source,
         passthrough_html_comment_prefixes=passthrough_html_comment_prefixes,
         validate_asset_marker_sources=validate_asset_marker_sources,
+        trusted_opaque=trusted_opaque,
     )
     try:
         md_doc = MdDocument(pre.source)
@@ -1536,7 +1562,7 @@ def parse_md(
         document = converter.convert_document(md_doc)
     except Exception as ex:  # pragma: no cover — defensive
         raise ParseError(f"failed to parse markdown: {ex}") from ex
-    return document, converter.warnings
+    return document, [*pre.warnings, *converter.warnings]
 
 
 __all__ = ["parse_md"]

@@ -1082,11 +1082,17 @@ def assess_markdown_compatibility(
     its body.
     """
 
-    from cfxmark.api import to_cfx_artifact, to_md_artifact
+    from cfxmark.api import _opaque_bodies, _to_cfx_artifact_core, to_md_artifact
 
     try:
-        markdown = to_md_artifact(storage, options=options, macros=macros).markdown
-        candidate = to_cfx_artifact(markdown, options=options, macros=macros).xhtml
+        pulled = to_md_artifact(storage, options=options, macros=macros)
+        markdown = pulled.markdown
+        candidate = _to_cfx_artifact_core(
+            markdown,
+            options=options,
+            macros=macros,
+            opaque_allowlist=_opaque_bodies(pulled.document),
+        ).xhtml
     except Exception as error:  # noqa: BLE001 - any failure means "cannot publish from Markdown"
         return CompatibilityReport(conversion_error=f"{type(error).__name__}: {error}")
 

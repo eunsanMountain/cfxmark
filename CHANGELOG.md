@@ -5,7 +5,26 @@ All notable changes to **cfxmark** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [Unreleased] (0.7.0)
+
+### Breaking
+
+- **Opaque content is honoured only when it is trusted.** A `cfxmark:opaque`
+  block or payload sidecar entry whose id matches its body used to become
+  storage XML in every Markdown-to-storage conversion. Now
+  `to_cfx_artifact(..., base_artifact=...)` honours only the opaque XML that
+  its base artifact produced, and `to_cfx()` / `to_cfx_artifact()` without a
+  base artifact honour none. Content that is not honoured stays Markdown text
+  and adds a blocking `opaque-content-untrusted` diagnostic (`push_safe` is
+  `False`; the code is `fatal` in a migration report). Pass the new
+  keyword-only `trust_opaque=True` to restore the previous rule for Markdown
+  your own code produced. Managed round trips of pulled pages need no change.
+
+### Security
+
+Upgrading is recommended. This release hardens:
+
+- the trust rule for opaque blocks and payload sidecars (see Breaking).
 
 ## [0.6.1] - 2026-08-02
 

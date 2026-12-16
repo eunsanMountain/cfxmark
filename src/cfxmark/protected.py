@@ -384,16 +384,19 @@ def prepare_splice_markdown(
     tuple[ProtectedRegionChange, ...],
     tuple[TaskStatusChange, ...],
     tuple[tuple[str, str, tuple[str, ...]], ...],
+    frozenset[str],
 ]:
     """Rehydrate unchanged protected projections into a transient transport.
 
     The normative semantic matcher proves correspondence over a flat token
     stream of ordinary Markdown and protected projections.  Duplicate, copied,
     moved, deleted, or changed projections are blocked instead of guessed.
+    The last element is the set of opaque XML bodies this function wrote into
+    the transient Markdown, all taken from ``fresh_source``.
     """
 
     if not regions:
-        return edited_markdown, (), (), (), ()
+        return edited_markdown, (), (), (), (), frozenset()
     nodes = _fresh_nodes_for_regions(fresh_document, fresh_source, base_markdown, regions)
     if nodes is None:
         return (
@@ -402,6 +405,7 @@ def prepare_splice_markdown(
             tuple(_blocked_change(region, kind="ambiguous") for region in regions),
             (),
             (),
+            frozenset(),
         )
     try:
         anchored_ranges = _byte_anchored_projection_ranges(
@@ -451,6 +455,7 @@ def prepare_splice_markdown(
             tuple(_blocked_change(region, kind="ambiguous") for region in regions),
             (),
             (),
+            frozenset(),
         )
 
     mapped: list[tuple[int, int, ProtectedRegionArtifact, _ResolvedProtectedRegion]] = []
@@ -506,22 +511,26 @@ def prepare_splice_markdown(
     transient = edited_markdown
     inline_payloads: dict[str, str] = {}
     expected_fingerprints: dict[str, str] = {}
+    inserted: set[str] = set()
     for start, end, region, resolved in reversed(mapped):
         node = resolved.node
         if region.kind in {"table-island", "remote-subtree"}:
             expected_fingerprints[region.occurrence_id] = _sha256(resolved.raw_xml)
             replacement = serialize_opaque(resolved.raw_xml, opaque_id_for(resolved.raw_xml))
+            inserted.update((resolved.raw_xml, resolved.raw_xml.rstrip("\n")))
             transient = transient[:start] + replacement + transient[end:]
             continue
         if isinstance(node, InlineOpaque):
             replacement = serialize_inline_opaque(node.label, node.opaque_id)
             inline_payloads[node.opaque_id] = resolved.raw_xml
             expected_fingerprints[region.occurrence_id] = _sha256(resolved.raw_xml)
+            inserted.add(resolved.raw_xml)
         else:
             assert isinstance(node, OpaqueBlock)
             raw_xml = task_replacements.get(region.occurrence_id, resolved.raw_xml)
             replacement = serialize_opaque(raw_xml, node.opaque_id if raw_xml == resolved.raw_xml else None)
             expected_fingerprints[region.occurrence_id] = _sha256(raw_xml)
+            inserted.update((raw_xml, raw_xml.rstrip("\n")))
         transient = transient[:start] + replacement + transient[end:]
     if inline_payloads:
         transient = transient.rstrip("\n") + "\n\n" + serialize_payloads(inline_payloads) + "\n"
@@ -535,6 +544,7 @@ def prepare_splice_markdown(
             for region in regions
             if region.occurrence_id in expected_fingerprints
         ),
+        frozenset(inserted),
     )
 
 

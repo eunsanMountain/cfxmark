@@ -35,10 +35,36 @@ CORPUS_FILES = sorted(
 def test_round_trip_canonical(path: Path) -> None:
     original = path.read_text(encoding="utf-8")
     md_result = cfxmark.to_md(original)
-    cfx_result = cfxmark.to_cfx(md_result.markdown)
+    # The string API honours opaque blocks only on request; this Markdown is
+    # cfxmark's own output for the file, so the opt-in applies.
+    cfx_result = cfxmark.to_cfx(md_result.markdown, trust_opaque=True)
+    _assert_canonical_equal(path, original, cfx_result.xhtml or "")
 
+
+@pytest.mark.corpus
+@pytest.mark.skipif(
+    not CORPUS_FILES,
+    reason="No private corpus files in tests/corpus/. See README §Development.",
+)
+@pytest.mark.parametrize("path", CORPUS_FILES, ids=lambda p: p.name)
+def test_managed_round_trip_canonical(path: Path) -> None:
+    """The managed API keeps pulled opaque content without any opt-in."""
+
+    original = path.read_text(encoding="utf-8")
+    pulled = cfxmark.to_md_artifact(original)
+    candidate = cfxmark.to_cfx_artifact(
+        pulled.markdown,
+        presentation=pulled.presentation,
+        base_artifact=pulled,
+        splice_source=original,
+    )
+    assert not [item for item in candidate.diagnostics if item.code == "opaque-content-untrusted"]
+    _assert_canonical_equal(path, original, candidate.xhtml)
+
+
+def _assert_canonical_equal(path: Path, original: str, xhtml: str) -> None:
     canonical_orig = cfxmark.canonicalize_cfx(original)
-    canonical_back = cfxmark.canonicalize_cfx(cfx_result.xhtml)
+    canonical_back = cfxmark.canonicalize_cfx(xhtml)
 
     if canonical_orig != canonical_back:
         # Compute first diff position for easy debugging.

@@ -111,6 +111,10 @@ _PRODUCER_EFFECTS: dict[str, MigrationEffect] = {
     # operator can fix it. (Registered rather than left to the fatal default so the
     # diagnostic inventory gate stays satisfied for this emitted code.)
     "nested-ordered-list-start-unrepresentable": "fatal",
+    # Opaque storage XML in the Markdown that the base artifact did not produce.
+    # Publishing it would let Markdown text become arbitrary storage, so it is
+    # never consentable; the author removes the block or re-pulls the page.
+    "opaque-content-untrusted": "fatal",
     # The table's shape changed, so its pulled presentation could not be
     # reattached. The affected table is identified and its presentation is
     # dropped whole, so the loss is bounded and can be described exactly --
