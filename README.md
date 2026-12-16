@@ -199,6 +199,13 @@ in a stage diff is not ownership. If two producer diagnostics reuse one
 occurrence ID for different source locations, both occurrences remain visible
 and the candidate fails closed instead of silently deduplicating them.
 
+`cfxmark.assess_markdown_compatibility(storage, options=options)` measures
+what the page's Markdown cannot hold, by regenerating storage from it with no
+help from the original. A caller that already pulled the page passes that
+artifact as `pulled=base` to skip a second conversion; the verdict is the
+same, and an artifact of other storage raises `ConversionError`. Pass the
+same `options` (and `macros`) that produced `base`.
+
 ### Image assets
 
 When you convert a Confluence page that references uploaded

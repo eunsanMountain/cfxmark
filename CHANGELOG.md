@@ -24,6 +24,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   removed with its sidecar without notice and now adds the same blocking
   diagnostic (unless `trust_opaque=True`).
 
+### Added
+
+- `assess_markdown_compatibility(storage, ..., pulled=artifact)`: a caller
+  that already holds its `to_md_artifact(storage, options=..., macros=...)`
+  result passes it with the new keyword-only `pulled` argument instead of
+  converting the page again. The verdict is the same as a fresh assessment:
+  the page's own opaque XML and existing link targets (any scheme) still
+  count as the page's. An artifact of other storage raises `ConversionError`.
+
 ### Changed
 
 Markdown output changes only for the constructs below; a managed file pulled

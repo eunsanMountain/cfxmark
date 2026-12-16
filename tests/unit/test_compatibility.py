@@ -397,6 +397,40 @@ def test_a_conversion_failure_classifies_as_blocked_rather_than_raising() -> Non
     assert report.conversion_error
 
 
+PULLED_PAGE = (
+    '<p>see <ac:structured-macro ac:name="status" ac:schema-version="1" '
+    'ac:macro-id="22222222-2222-2222-2222-222222222222"><ac:parameter ac:name="title">OK</ac:parameter>'
+    '</ac:structured-macro> end</p><p><a href="ftp://example.com/x">f</a></p>'
+)
+
+
+def test_an_assessment_from_the_callers_pull_matches_a_fresh_one() -> None:
+    """A caller that already pulled the page passes that artifact instead of
+    pulling again, and the verdict must not change: the opaque XML and the
+    links the page already had (an `ftp:` one included) are still its own."""
+
+    pulled = cfxmark.to_md_artifact(PULLED_PAGE, options=EDITABLE)
+
+    fresh = assess_markdown_compatibility(PULLED_PAGE, options=EDITABLE)
+    reused = assess_markdown_compatibility(PULLED_PAGE, options=EDITABLE, pulled=pulled)
+
+    assert fresh.classification == MARKDOWN_LOSSLESS
+    assert reused.classification == fresh.classification
+    assert reused.judgements == fresh.judgements
+    assert reused.candidate_storage == fresh.candidate_storage
+    assert reused.candidate_markdown is pulled.markdown
+    # Control: without the page's own allowlist the same Markdown loses both.
+    bare = cfxmark.to_cfx_artifact(pulled.markdown, options=EDITABLE).xhtml
+    assert assess_candidate(PULLED_PAGE, bare).classification != MARKDOWN_LOSSLESS
+
+
+def test_an_assessment_refuses_a_pull_of_other_storage() -> None:
+    other = cfxmark.to_md_artifact("<p>other</p>", options=EDITABLE)
+
+    with pytest.raises(cfxmark.ConversionError):
+        assess_markdown_compatibility(PULLED_PAGE, options=EDITABLE, pulled=other)
+
+
 def test_a_named_loss_outranks_an_identity_on_the_same_page() -> None:
     """Severity is "how much must a person do".
 

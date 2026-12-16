@@ -42,6 +42,7 @@ re-check is a guess wearing evidence's clothes.
 
 from __future__ import annotations
 
+import hashlib
 from collections import defaultdict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -50,12 +51,14 @@ from typing import TYPE_CHECKING
 
 from lxml import etree as ET
 
+from cfxmark.exceptions import ConversionError
 from cfxmark.source_map import fingerprint_semantic_value
 from cfxmark.storage_map import extract_storage_source, storage_leaf_identity
 from cfxmark.xml_ns import AC_URI, ns_of, strip_ns
 
 if TYPE_CHECKING:  # pragma: no cover - imported for typing only
     from cfxmark.api import ConversionOptions
+    from cfxmark.artifacts import MarkdownArtifact
     from cfxmark.macros import MacroRegistry
 
 # --------------------------------------------------------------------------
@@ -1062,6 +1065,7 @@ def assess_markdown_compatibility(
     *,
     options: ConversionOptions,
     macros: MacroRegistry | None = None,
+    pulled: MarkdownArtifact | None = None,
 ) -> CompatibilityReport:
     """Measure what Markdown cannot hold for this stored page.
 
@@ -1080,12 +1084,19 @@ def assess_markdown_compatibility(
     under `editable` -- the profile every atls path uses. A default here would
     have silently reported "lossless" for a page whose macro was about to lose
     its body.
+
+    `pulled` is the caller's own `to_md_artifact(storage, options=options,
+    macros=macros)` result, passed to skip a second pull; the verdict is the
+    same. An artifact of other storage raises `ConversionError`.
     """
 
     from cfxmark.api import _document_urls, _opaque_bodies, _to_cfx_artifact_core, to_md_artifact
 
+    if pulled is not None and pulled.source_storage_sha256 != hashlib.sha256(storage.encode()).hexdigest():
+        raise ConversionError("pulled artifact does not belong to the assessed storage")
     try:
-        pulled = to_md_artifact(storage, options=options, macros=macros)
+        if pulled is None:
+            pulled = to_md_artifact(storage, options=options, macros=macros)
         markdown = pulled.markdown
         candidate = _to_cfx_artifact_core(
             markdown,
