@@ -71,9 +71,9 @@ def test_allowed_scheme_is_kept(markdown: str) -> None:
 @pytest.mark.parametrize(
     "markdown",
     [
-        '<mark data-cfx-color="red;position:fixed;top:0">x</mark>',
-        '<span style="color: expression(alert(1))">x</span>',
-        '<span data-cfx-color="expression(alert(1))">x</span>',
+        '<mark data-cfx-color="red;position:absolute">x</mark>',
+        '<span style="color: expression(x)">x</span>',
+        '<span data-cfx-color="expression(x)">x</span>',
     ],
 )
 def test_color_that_is_not_one_css_value_is_not_written(markdown: str) -> None:

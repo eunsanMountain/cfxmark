@@ -226,9 +226,9 @@ def test_managed_base_without_splice_source_uses_the_base_allowlist() -> None:
     options = cfxmark.ConversionOptions(profile="legacy")
     storage = "<p>x</p>" + PULLED_BLOCK
     pulled = cfxmark.to_md_artifact(storage, options=options)
-    forged = pulled.markdown + "\n\n" + serialize_opaque(FOREIGN, opaque_id_for(FOREIGN)) + "\n"
+    edited = pulled.markdown + "\n\n" + serialize_opaque(FOREIGN, opaque_id_for(FOREIGN)) + "\n"
 
-    candidate = cfxmark.to_cfx_artifact(forged, base_artifact=pulled, options=options)
+    candidate = cfxmark.to_cfx_artifact(edited, base_artifact=pulled, options=options)
 
     assert _live_macros(candidate.xhtml, "drawio") == 1
     assert _live_macros(candidate.xhtml, "widget-x") == 0

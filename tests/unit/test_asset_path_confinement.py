@@ -10,7 +10,7 @@ import cfxmark
 from cfxmark.exceptions import AssetSecurityError
 
 CODE = "attachment-path-unsafe"
-UNSAFE_LOCAL = ["../../../etc/hosts", "/etc/hosts", "~/.ssh/id_x", "..\\x\\y.png", "a/../../b.png", "%2e%2e/x.png"]
+UNSAFE_LOCAL = ["../../../etc/hosts", "/etc/hosts", "~/notes.png", "..\\x\\y.png", "a/../../b.png", "%2e%2e/x.png"]
 
 
 @pytest.mark.parametrize("path", UNSAFE_LOCAL)
