@@ -14,7 +14,9 @@ inputs in ``UPSTREAM_CASES`` are adapted from the mcp-atlassian project
 mapped onto cfxmark's: Markdown to Confluence storage is ``to_cfx``, Jira wiki
 to Markdown is ``from_jira_wiki``, Markdown to Jira wiki is ``to_jira_wiki``.
 Inputs that took a fixed size upstream are expressed in ``k`` so that the
-``4 * k`` input is the upstream one. Cases for Cloud-only formats (ADF) are
+``4 * k`` input is the upstream one. Four growth cases whose larger input
+took several seconds here use a quarter of the upstream ``k``, so a slower
+runner stays under the six-second cap; they still fail before the fix. Cases for Cloud-only formats (ADF) are
 left out. Those files are used under the following license:
 
     MIT License
@@ -65,17 +67,20 @@ UPSTREAM_CASES: dict[str, tuple[str, str, int]] = {
     "md_fenced_blocks": ("to_cfx", "'```\\nx\\n```\\n' * k", 2730),
     "md_open_tags": ("to_cfx", "'<a b' * k", 8192),
     "md_inline_html": ("to_cfx", "'<b>' * k", 43688),
-    "md_code_spans": ("to_cfx", "'`c` ' * k", 32768),
+    "md_code_spans": ("to_cfx", "'`c` ' * k", 8192),
     "md_quoted_headings": ("to_cfx", "'> a\\n# b\\n' * k", 4096),
     "md_headings_after_pipes": ("to_cfx", "'|a\\n# h\\n' * k", 4681),
     "md_admonitions": ("to_cfx", "'!!! note\\n# h\\n' * k", 2340),
-    "md_deep_indentation": ("to_cfx", "''.join('  ' * i + '- a\\n' for i in range(k))", 128),
-    "md_paragraphs": ("to_cfx", "'a\\n\\n' * k", 21800),
+    # Upstream nests ``k`` levels deep, which makes the input grow with the
+    # square of ``k``; nesting ``sqrt(k)`` levels makes ``4 * k`` four times
+    # the input, as in every other case.
+    "md_deep_indentation": ("to_cfx", "''.join('  ' * i + '- a\\n' for i in range(int(k**0.5)))", 16384),
+    "md_paragraphs": ("to_cfx", "'a\\n\\n' * k", 5450),
     "md_nested_directives": ("to_cfx", "':::info\\n' * k + 'a\\n' + ':::\\n' * k", 1500),
     "jira_fence_runs": ("from_jira_wiki", "'```' * k", 10500),
     "jira_unclosed_fences": ("from_jira_wiki", "'x```\\n' * k", 6500),
     # Growth cases (test_conversion_growth).
-    "md_list_scan_after_blank_lines": ("to_jira_wiki", "'a' + '\\n' * k + '9' * k", 100000),
+    "md_list_scan_after_blank_lines": ("to_jira_wiki", "'a' + '\\n' * k + '9' * k", 25000),
     "jira_inline_code_openers": ("from_jira_wiki", "'{{' * k", 80000),
     "jira_wiki_link_openers": ("from_jira_wiki", "'[a|' * k", 40000),
     "jira_panel_openers": ("from_jira_wiki", "'{panel:' * k", 80000),
@@ -111,7 +116,7 @@ UPSTREAM_CASES: dict[str, tuple[str, str, int]] = {
     "jw_many_inline_code_spans": ("to_jira_wiki", "'`a` ' * k", 5000),
     "jw_blank_lines": ("to_jira_wiki", "'\\n' * k", 4000),
     "jw_blank_lines_before_number": ("to_jira_wiki", "'\\n' * k + '1'", 4000),
-    "jw_many_tables": ("to_jira_wiki", "'|a|\\n|-|\\nx\\n' * k", 12500),
+    "jw_many_tables": ("to_jira_wiki", "'|a|\\n|-|\\nx\\n' * k", 3125),
     # Storage inputs with a fixed budget (sibling elements, lists, tables).
     "storage_sibling_images": (
         "to_md",
