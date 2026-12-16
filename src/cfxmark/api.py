@@ -37,7 +37,17 @@ from cfxmark.artifacts import (
     macro_identities,
     unrenderable_background_diagnostics,
 )
-from cfxmark.ast import Document, Image, InlineOpaque, Link, Node, OpaqueBlock, Table, UnsupportedMarker
+from cfxmark.ast import (
+    Document,
+    Image,
+    InlineOpaque,
+    Link,
+    Node,
+    OpaqueBlock,
+    Table,
+    UnsupportedMarker,
+    is_safe_local_path,
+)
 from cfxmark.diagnostics import (
     ConversionDiagnostic,
     DiagnosticLocation,
@@ -340,10 +350,17 @@ def _validate_public_text_input(source: str) -> None:
         raise ParseError(f"input contains XML-incompatible Unicode character U+{codepoint:04X} at index {index}")
 
 
-def _enumerate_attachments(xhtml: str) -> tuple[str, ...]:
-    """Return exact live attachment identities in document order."""
+_UNSAFE_ATTACHMENT_MESSAGE = "attachment filename is absolute or leaves its folder and was not listed"
 
-    return _enumerate_attachment_names(xhtml)
+
+def _enumerate_attachments(xhtml: str) -> tuple[str, ...]:
+    """Return exact live attachment identities in document order.
+
+    A name that is absolute or contains ``..`` is left out: callers use these
+    names as local paths.
+    """
+
+    return tuple(name for name in _enumerate_attachment_names(xhtml) if is_safe_local_path(name))
 
 
 def _merge_rendered_attachments(
@@ -1469,6 +1486,10 @@ def to_md(
         losses = ()
     if opts.profile == "editable" and any(cell.background is not None for cell in extract_presentation(document).cells):
         losses += ("table cell background is not represented by the string-only editable API",)
+    attachments = _enumerate_attachments(xhtml)
+    losses += tuple(
+        _UNSAFE_ATTACHMENT_MESSAGE for name in _enumerate_attachment_names(xhtml) if not is_safe_local_path(name)
+    )
     diagnostics = diagnostics_from_messages(
         warnings=tuple(parse_warnings),
         losses=losses,
@@ -1482,7 +1503,7 @@ def to_md(
     return ConversionResult(
         xhtml=None,
         markdown=markdown,
-        attachments=_enumerate_attachments(xhtml),
+        attachments=attachments,
         warnings=tuple(parse_warnings),
         document=document,
         push_safe=push_safe,

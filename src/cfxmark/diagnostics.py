@@ -184,6 +184,16 @@ _EXACT_MESSAGE_CODES: dict[str, tuple[str, DiagnosticCategory, DiagnosticSeverit
         "content_loss",
         "blocking",
     ),
+    "image path is absolute or leaves its folder and was removed": (
+        "attachment-path-unsafe",
+        "content_loss",
+        "blocking",
+    ),
+    "attachment filename is absolute or leaves its folder and was not listed": (
+        "attachment-path-unsafe",
+        "content_loss",
+        "blocking",
+    ),
     "unsupported Confluence content has no editable Markdown representation": (
         "unsupported-confluence-content",
         "manual_replacement",

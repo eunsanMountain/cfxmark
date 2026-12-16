@@ -280,6 +280,19 @@ def is_safe_code_language(language: str | None) -> bool:
     return language is None or _CODE_LANGUAGE_RE.fullmatch(language) is not None
 
 
+def is_safe_local_path(path: str) -> bool:
+    """Whether a local attachment path stays below the folder it is read from.
+
+    Refuses empty, absolute (``/``, ``\\``), home-relative (``~``) paths and
+    any ``..`` segment, with either separator. A ``C:`` prefix is left to the
+    URL scheme check, because it is also a valid remote attachment name.
+    """
+
+    if not path or path.startswith(("/", "\\", "~")):
+        return False
+    return not any(part == ".." for part in re.split(r"[/\\]", path))
+
+
 ALLOWED_URL_SCHEMES = frozenset({"http", "https", "mailto"})
 _URL_SCHEME_RE = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*):")
 
@@ -519,6 +532,7 @@ AnyNode = Document | BlockNode | InlineNode
 __all__ = [
     "ALLOWED_URL_SCHEMES",
     "is_allowed_url",
+    "is_safe_local_path",
     "is_safe_code_language",
     "Node",
     "Text",

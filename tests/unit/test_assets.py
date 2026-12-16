@@ -1090,15 +1090,24 @@ def test_strict_filenames_rejects_symlink_escape(tmp_path: Path) -> None:
         cfxmark.resolve_assets(md, lambda n: b"data", mode="sidecar", asset_dir=tmp_path)
 
 
-def test_strict_filenames_false_is_permissive(tmp_path: Path) -> None:
-    md = '![x](../evil.png) <!-- cfxmark:asset src="../evil.png" -->'
-    try:
+def test_strict_filenames_false_skips_name_checks_but_stays_in_asset_dir(tmp_path: Path) -> None:
+    permitted = '![x](foo:bar.png)<!-- cfxmark:asset src="foo:bar.png" -->'
+    cfxmark.resolve_assets(
+        permitted,
+        fetcher_returning(PNG_BYTES),
+        mode="sidecar",
+        asset_dir=tmp_path / "assets",
+        strict_filenames=False,
+    )
+    assert (tmp_path / "assets" / "foo:bar.png").read_bytes() == PNG_BYTES
+
+    escaping = '![x](../evil.png) <!-- cfxmark:asset src="../evil.png" -->'
+    with pytest.raises(AssetSecurityError):
         cfxmark.resolve_assets(
-            md,
+            escaping,
             fetcher_returning(PNG_BYTES),
             mode="sidecar",
-            asset_dir=tmp_path,
+            asset_dir=tmp_path / "assets",
             strict_filenames=False,
         )
-    except AssetSecurityError:
-        pytest.fail("strict_filenames=False should bypass validation")
+    assert not (tmp_path / "evil.png").exists()

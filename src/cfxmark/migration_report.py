@@ -93,6 +93,9 @@ _PRODUCER_EFFECTS: dict[str, MigrationEffect] = {
     # relative). The target is removed and the visible text kept; naming the
     # removal lets an author consent to publishing without it.
     "url-scheme-disallowed": "removed",
+    # A local image path that is absolute or contains ``..``. The image is
+    # removed so a caller never reads a file outside the document's folder.
+    "attachment-path-unsafe": "removed",
     # A remote-only decoration/metadata attribute (li data-uuid, heading style,
     # table class, ...) has no Markdown projection. The drop is exact and
     # per-attribute, so a user can consent to it instead of failing closed.

@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field, replace
+from urllib.parse import unquote, urlsplit
 
 from mistletoe import Document as MdDocument
 from mistletoe import block_token, span_token
@@ -69,6 +70,7 @@ from cfxmark.ast import (
     Underline,
     UnsupportedMarker,
     is_allowed_url,
+    is_safe_local_path,
     parse_mixed_list_marker,
 )
 from cfxmark.exceptions import ParseError
@@ -125,6 +127,7 @@ _PLACEHOLDER_RE = re.compile(r"^(CFXMARK_OPAQUE|CFXMARK_DIRECTIVE|CFXMARK_PASSTH
 
 UNTRUSTED_OPAQUE_MESSAGE = "opaque Confluence storage in Markdown is not trusted and was not converted"
 DISALLOWED_URL_MESSAGE = "link or image URL scheme is not http, https or mailto and was removed"
+UNSAFE_IMAGE_PATH_MESSAGE = "image path is absolute or leaves its folder and was removed"
 
 
 # ---------------------------------------------------------------------------
@@ -1083,6 +1086,14 @@ class _MdConverter:
                 src = placeholder_src
             if asset_binding is None and not self._url_allowed(src):
                 self.warnings.append(DISALLOWED_URL_MESSAGE)
+                return []
+            if (
+                asset_binding is None
+                and not _is_absolute_url(src)
+                and not is_safe_local_path(unquote(urlsplit(src).path))
+            ):
+                # The path names a local file a caller would upload.
+                self.warnings.append(UNSAFE_IMAGE_PATH_MESSAGE)
                 return []
             attachment_filename: str | None = None
             # If the image has an asset marker that was captured at preprocess

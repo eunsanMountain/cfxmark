@@ -96,8 +96,10 @@ def resolve_assets(
         filenames are validated before the ``fetcher`` is called.
         Unsafe names (parent traversal, absolute paths, Windows path
         separators, null bytes, symlink escapes) raise
-        :class:`~cfxmark.AssetSecurityError`. Pass ``False`` to
-        preserve the exact 0.1.x behavior with no validation.
+        :class:`~cfxmark.AssetSecurityError`. Pass ``False`` to skip
+        these name checks. In either case a ``sidecar`` write that
+        would land outside ``asset_dir`` raises
+        :class:`~cfxmark.AssetSecurityError`.
     :returns: A new Markdown string with the image links updated.
         Asset markers are preserved so the function is idempotent and
         the result can still round-trip through :func:`cfxmark.to_cfx`.
@@ -108,10 +110,9 @@ def resolve_assets(
         if asset_dir is None:
             raise ValueError("resolve_assets(mode='sidecar') requires asset_dir=")
         asset_dir_path = Path(asset_dir)
-        if strict_filenames:
-            # Resolve once outside the loop so per-attachment writes only
-            # need to resolve the candidate path.
-            resolved_base = asset_dir_path.resolve()
+        # Resolve once outside the loop so per-attachment writes only
+        # need to resolve the candidate path.
+        resolved_base = asset_dir_path.resolve()
         link_base = _link_base_for(asset_dir_path, md_path)
     elif mode == "inline":
         asset_dir_path = None
@@ -142,7 +143,7 @@ def resolve_assets(
         marker_transport_path(transport_source, original_src)
 
         _guard_filename(original_src, strict=strict_filenames)
-        if mode == "sidecar" and strict_filenames:
+        if mode == "sidecar":
             assert asset_dir_path is not None
             assert resolved_base is not None
             _safe_resolve(resolved_base, asset_dir_path / original_src)
@@ -158,9 +159,8 @@ def resolve_assets(
                     continue
                 seen.add(filename)
                 _guard_filename(filename, strict=strict_filenames)
-                if strict_filenames:
-                    assert resolved_base is not None
-                    _safe_resolve(resolved_base, asset_dir_path / filename)
+                assert resolved_base is not None
+                _safe_resolve(resolved_base, asset_dir_path / filename)
                 opaque_filenames.append(filename)
 
         # Directory creation is delayed until the complete document plan has
@@ -193,7 +193,6 @@ def resolve_assets(
                 resolved_base,
                 original_src,
                 bytes_data,
-                strict=strict_filenames,
             )
             relative_path = f"{link_base}{original_src}" if link_base else original_src
             new_target = quote(relative_path, safe="/")
@@ -232,7 +231,6 @@ def resolve_assets(
                 resolved_base,
                 filename,
                 bytes_data,
-                strict=strict_filenames,
             )
 
     return result
@@ -316,20 +314,14 @@ def _write_asset(
     resolved_base: Path | None,
     filename: str,
     bytes_data: bytes,
-    *,
-    strict: bool,
 ) -> None:
     """Resolve the destination, ensure parents exist, and write *bytes_data*.
 
-    When ``strict``, the resolved destination is verified to stay
-    inside *resolved_base* (which the caller resolved once before the
-    loop).
+    The resolved destination is verified to stay inside *resolved_base*
+    (which the caller resolved once before the loop).
     """
-    if strict:
-        assert resolved_base is not None
-        dest = _safe_resolve(resolved_base, asset_dir_path / filename)
-    else:
-        dest = asset_dir_path / filename
+    assert resolved_base is not None
+    dest = _safe_resolve(resolved_base, asset_dir_path / filename)
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_bytes(bytes_data)
 

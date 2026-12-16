@@ -65,6 +65,15 @@ earlier that contains one of them needs a fresh pull before its next publish.
   `note`, `warning`, `tip`, `expand`, `jira` and `toc` macros are skipped
   instead of raising `AttributeError`; malformed image dimensions are ignored
   or refused with `ParseError` instead of raising `ValueError`.
+- Local image paths that are absolute (`/`, `\`), home-relative (`~`) or
+  contain `..` are removed from `to_cfx` / `to_cfx_artifact` output and never
+  listed in `attachments`, with the new blocking `attachment-path-unsafe`
+  diagnostic (`removed` in a migration report). `to_md` leaves such remote
+  attachment names out of `attachments` and reports the same code;
+  `from_jira_wiki` leaves them out and records a loss.
+- `resolve_assets(strict_filenames=False)` now skips only the filename
+  character checks; a write that would land outside `asset_dir` raises
+  `AssetSecurityError` in both modes.
 
 ### Security
 
@@ -83,7 +92,8 @@ Upgrading is recommended. This release hardens:
 - the reading of storage text that spells cfxmark syntax or uses entity
   names for markup characters;
 - crafted storage, Markdown and Jira wiki input now fails with a cfxmark error
-  instead of an uncaught Python exception.
+  instead of an uncaught Python exception;
+- the confinement of attachment paths to the folder they belong to.
 
 ## [0.6.1] - 2026-08-02
 
