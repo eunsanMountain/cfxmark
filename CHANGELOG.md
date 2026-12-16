@@ -38,6 +38,14 @@ earlier that contains one of them needs a fresh pull before its next publish.
   diagnostic.
 - The `cfxmark:unsupported` marker names a macro only when the name is a plain
   identifier (`[A-Za-z0-9_-]`).
+- `to_jira_wiki`: a code block whose body contains `{code}` now raises
+  `ConversionError` (it was a warning and the output was truncated by Jira);
+  inline code containing `}}` is written as escaped plain text with a warning;
+  a code language that is not a plain identifier is dropped with a warning
+  (also after `code_language_map`); `[`, `]`, `|`, `{`, `}`, `!` and
+  whitespace in link URLs are percent-encoded; text lines starting with
+  `h1.`…`h6.` or `bq.` are written as `h1\.`/`bq\.`; and `!` in text is
+  escaped where it could open an image.
 
 ### Security
 
@@ -50,7 +58,8 @@ Upgrading is recommended. This release hardens:
   Files written by earlier versions still parse;
 - the escaping of storage values written into Markdown (code languages, macro
   parameters, inline labels, headings, colors, macro names), and the reading
-  of backslash-escaped `` ` `` and `<!--` as text when locating cfxmark markers.
+  of backslash-escaped `` ` `` and `<!--` as text when locating cfxmark markers;
+- the escaping of Markdown text written into Jira wiki markup.
 
 ## [0.6.1] - 2026-08-02
 

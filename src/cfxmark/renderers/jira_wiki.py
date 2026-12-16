@@ -41,7 +41,9 @@ from cfxmark.ast import (
     Text,
     Underline,
     UnsupportedMarker,
+    is_safe_code_language,
 )
+from cfxmark.exceptions import ConversionError
 
 _log = logging.getLogger("cfxmark.renderers.jira_wiki")
 
@@ -125,8 +127,40 @@ class JiraWikiContext:
     code_language_map: dict[str, str] | None = None
 
 
-def _escape_wiki(content: str) -> str:
-    return _ESCAPE_RE.sub(lambda m: "\\" + m.group(0), content)
+def _escape_wiki(content: str, *, followed_by_space: bool = True) -> str:
+    """Escape Jira markup characters in a text run.
+
+    ``!`` is escaped where it could open an image (``!target!``): before any
+    character other than whitespace, and at the end of the run when the
+    next run does not start with whitespace.
+    """
+
+    escaped = _ESCAPE_RE.sub(lambda m: "\\" + m.group(0), content)
+    out: list[str] = []
+    for index, character in enumerate(escaped):
+        if character == "!":
+            following = escaped[index + 1 : index + 2]
+            if (following and not following.isspace()) or (not following and not followed_by_space):
+                out.append("\\")
+        out.append(character)
+    return "".join(out)
+
+
+# A paragraph line that starts like a heading or quote marker is text, not
+# markup. Jira wiki has no escape for a letter, so the dot is escaped.
+_LINE_START_BLOCK_RE = re.compile(r"^(?P<indent>[ \t]*)(?P<marker>h[1-6]|bq)\.(?=\s|$)", re.MULTILINE)
+
+
+def _escape_line_starts(text: str) -> str:
+    return _LINE_START_BLOCK_RE.sub(lambda m: f"{m.group('indent')}{m.group('marker')}\\.", text)
+
+
+# Characters that would end or split ``[label|url]`` are percent-encoded.
+_URL_UNSAFE = {character: f"%{ord(character):02X}" for character in "[]|{}!\r\n\t "}
+
+
+def _wiki_url(url: str) -> str:
+    return "".join(_URL_UNSAFE.get(character, character) for character in url)
 
 
 def _escape_image_component(content: str, *, parameter: bool = False) -> str:
@@ -162,9 +196,15 @@ def _inline_text(nodes: tuple[InlineNode, ...]) -> str:
 
 def _render_inline(nodes: tuple[InlineNode, ...], ctx: JiraWikiContext) -> str:
     buf: list[str] = []
-    for n in nodes:
+    for index, n in enumerate(nodes):
         if isinstance(n, Text):
-            buf.append(_escape_wiki(n.content))
+            following = nodes[index + 1] if index + 1 < len(nodes) else None
+            followed_by_space = (
+                following is None
+                or isinstance(following, (SoftBreak, HardBreak))
+                or (isinstance(following, Text) and following.content[:1].isspace())
+            )
+            buf.append(_escape_wiki(n.content, followed_by_space=followed_by_space))
         elif isinstance(n, SoftBreak):
             buf.append(" ")
         elif isinstance(n, HardBreak):
@@ -187,12 +227,18 @@ def _render_inline(nodes: tuple[InlineNode, ...], ctx: JiraWikiContext) -> str:
         elif isinstance(n, Citation):
             buf.append("??" + _render_inline(n.children, ctx) + "??")
         elif isinstance(n, InlineCode):
-            buf.append("{{" + n.content + "}}")
+            if "}}" in n.content:
+                # ``}}`` would end the monospace run early; keep the text.
+                ctx.warnings.append("inline code containing '}}' is written as plain text in Jira wiki")
+                buf.append(_escape_wiki(n.content).replace("}", "\\}"))
+            else:
+                buf.append("{{" + n.content + "}}")
         elif isinstance(n, Link):
             inner = _render_inline(n.children, ctx)
             if n.title:
                 ctx.warnings.append("link title is not representable in Jira wiki and was omitted")
-            buf.append(f"[{inner}|{n.url}]" if inner else f"[{n.url}]")
+            url = _wiki_url(n.url)
+            buf.append(f"[{inner}|{url}]" if inner else f"[{url}]")
         elif isinstance(n, Image):
             target = n.src if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", n.src) else n.src.rsplit("/", 1)[-1]
             params: list[str] = []
@@ -215,7 +261,9 @@ def _render_inline(nodes: tuple[InlineNode, ...], ctx: JiraWikiContext) -> str:
         elif isinstance(n, InlineOpaque):
             buf.append(f"(cfx:{n.label})")
             ctx.dropped_counts[_DROP_INLINE_OPAQUE] += 1
-    return "".join(buf)
+    rendered = "".join(buf)
+    # A line break inside inline content starts a new wiki line.
+    return _escape_line_starts(rendered) if "\n" in rendered else rendered
 
 
 def _inline_directive_text(node: InlineDirectiveMacro) -> str:
@@ -320,17 +368,19 @@ def _render_block(node: BlockNode, ctx: JiraWikiContext) -> str:
         promoted = _HEADING_PROMOTION_TABLES[ctx.heading_promotion][node.level]
         return f"h{promoted}. {_render_inline(node.children, ctx)}"
     if isinstance(node, Paragraph):
-        return _render_inline(node.children, ctx)
+        return _escape_line_starts(_render_inline(node.children, ctx))
     if isinstance(node, CodeBlock):
         lang = node.language
         if lang and ctx.code_language_map and lang in ctx.code_language_map:
             lang = ctx.code_language_map[lang]
+        if not is_safe_code_language(lang):
+            ctx.warnings.append("code block language is not a plain identifier and was dropped")
+            lang = None
         fence_open = f"{{code:{lang}}}" if lang else "{code}"
         content = node.content
-        if "{code}" in content:
-            ctx.warnings.append(
-                "CodeBlock content contains '{code}' literal — Jira wiki cannot "
-                "express this without premature termination. Content may be truncated."
+        if "{code}" in content.lower():
+            raise ConversionError(
+                "code block content contains '{code}', which would end the Jira wiki code block early"
             )
         return f"{fence_open}\n{content}\n{{code}}"
     if isinstance(node, BlockQuote):

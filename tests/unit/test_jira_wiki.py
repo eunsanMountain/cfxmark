@@ -37,6 +37,7 @@ from cfxmark.ast import (
     TableRow,
     Text,
 )
+from cfxmark.exceptions import ConversionError
 from cfxmark.renderers.jira_wiki import render_jira_wiki
 
 # ---------------------------------------------------------------------------
@@ -231,11 +232,11 @@ def test_code_block_with_lang():
     assert "{code:python}\nx = 1\n{code}" in body
 
 
-def test_code_block_content_truncation_warning():
-    """Content containing {code} literal should produce a warning."""
+def test_code_block_content_with_code_tag_is_refused():
+    """Content containing a {code} literal would end the block early."""
     d = doc(CodeBlock(content="before {code} after", language=None))
-    body, warnings = render(d)
-    assert any("truncat" in w.lower() or "{code}" in w for w in warnings)
+    with pytest.raises(ConversionError, match="code"):
+        render(d)
 
 
 def test_blockquote_renders_quote_macro():
